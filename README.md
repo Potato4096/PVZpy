@@ -8,8 +8,12 @@
 # 依赖
 .venv/Scripts/python.exe -m pip install -r requirements.txt
 
-# 运行
+# 运行（必须在项目根目录，配置与资源都走相对路径）
 .venv/Scripts/python.exe main.py
+
+# 测试（无头，不需要窗口）
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+.venv/Scripts/python.exe -m pytest
 ```
 
 ## 文档
@@ -23,7 +27,7 @@
 | --- | --- |
 | `main.py` | 唯一程序入口 |
 | `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
-| `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好、数值表、`levels/` 关卡 |
+| `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好（数值表与 `levels/` 随 P3/P5 补上） |
 | `assets/` | 原版美术与音频（`images/reanim` 动画与部件贴图、`images/images` 背景卡片、`images/audio` 音效与 BGM、`images/fonts` 字体） |
 | `logs/` | 运行日志（`FILE_LOGGING = True` 时才生成，已 gitignore） |
 | `saves/` | 本地存档（已 gitignore） |
@@ -35,6 +39,33 @@
 - Python 3.14.7
 - pygame-ce 2.5.8 / colorlog / PyOpenGL（仅 opengl 后端需要）
 - Windows（开发环境），窗口 800×600
+
+## 时间模型
+
+**tps** 与 **fps** 完全解耦，两个词不要混用：
+
+| 词 | 含义 | 配置 |
+| --- | --- | --- |
+| **tps** | 每秒逻辑步数，固定步长推进 | `constants.json` 的 `time.tps`，默认 **30** |
+| **fps** | 每秒渲染帧数 | **不设上限**，能画多快就画多快 |
+
+主循环用累加器衔接：一帧可能推进 0 个逻辑步（fps 高于 tps），也可能补多个（掉帧），
+剩余不足一步的时间通过 `Game.interpolation_alpha` 供渲染插值。
+逻辑结果与机器性能无关，同样的输入在不同机器上得到同样的过程。
+
+窗口右上角的 HUD 同时显示两者，例如 `1266.2 FPS | 30.0 TPS`。
+卡顿时有 `max_frame_time`（单帧封顶）与 `max_updates_per_frame`（限步）两道刹车，不会追帧雪崩。
+
+## 日志
+
+`src/core/logger.py` 顶部两个开关：
+
+```python
+LOG_LEVEL = logging.DEBUG     # 级别
+FILE_LOGGING = False          # True 则额外写 logs/YYYY-MM-DD_HH-MM-SS.log
+```
+
+也可以临时改级别：`PVZPY_LOG_LEVEL=WARNING python main.py`。
 
 ## 渲染后端
 
@@ -74,7 +105,7 @@ draw_pose(surface, pose, origin, game.assets.image)   # 直接画到 surface
 ```
 
 注意一个 reanim 里串着多个动作段，`anim_idle` 只管身体、`anim_head_idle` 只管头，
-要**叠加**播放；单取一帧往往只有半个角色。详见架构文档 §7.1。
+要**叠加**播放；单取一帧往往只有半个角色。详见架构文档 §8.3。
 
 ## 启动方式
 

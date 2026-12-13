@@ -2,6 +2,12 @@
 
 > 植物大战僵尸重制版 · Pygame 实现
 > 目标：单机、2D、固定视角、数据驱动的关卡制塔防。先做「白天前院 1-1 ~ 1-10」，再做夜间/泳池/屋顶与特殊僵尸。
+>
+> **文档说明**：本文描述**当前代码的真实状态**。每个模块标了状态，不要按未标注的东西写代码：
+>
+> - `✅` 已实现，可直接用
+> - `🚧` 进行中（P1）
+> - `⏳` 规划中，接口尚未存在（阶段号见 `ROADMAP.md`）
 
 ---
 
@@ -12,14 +18,24 @@
 | 渲染库 | **pygame-ce 2.5.8**（`import pygame`） | Python 3.14 有 cp314 轮子；社区维护版，性能与 API 兼容 pygame 2.x |
 | 运行基线 | 固定窗口 **800×600**（PVZ 原版比例），不做缩放层 | 坐标即像素，省掉一层换算；窗口固定，UI 不会因缩放走样 |
 | 渲染后端 | 字符串选择 `software` / `opengl`，统一 `Renderer` 接口 | 一套绘制代码跑多个后端，后续加 `vulkan` 只增一个类 |
-| 时间模型 | 逻辑固定 **30 tps**（`constants.json` 的 `time.tps`），渲染 fps **不设上限** | 逻辑结果与硬件/帧率无关；掉帧只丢画面不丢时间，可复现、可回放 |
+| 时间模型 | 逻辑固定 **30 tps**（`constants.json` 的 `time.tps`），渲染 **fps 不设上限** | 逻辑结果与硬件/帧率无关；掉帧只丢画面不丢时间，可复现、可回放 |
 | 实体模型 | 轻量继承层次（非 ECS） | 实体类型有限（植物/僵尸/投射物/掉落物），继承 + 组合足够，ECS 属过度设计 |
 | 配置驱动 | JSON（`configs/*.json`）→ `Config` 对象 | 调数值不改代码；一个文件对应一个 `Config`，`ConfigManager` 全量加载 |
-| 解耦 | 同步事件总线（`EventBus`） | 僵尸死亡 → 掉阳光/加进度/播特效，无需互相持有引用 |
+| 动画格式 | 直接读原版 **reanim**（不自建精灵表） | 原版资源随包就有，省掉切图与手工对齐；解析器已 146 个文件全量验证 |
+| 解耦 | 同步事件总线（`EventBus`）⏳ | 僵尸死亡 → 掉阳光/加进度/播特效，无需互相持有引用 |
 | 层级划分 | **逻辑层不依赖 pygame 显示** | `world/` 可在无头环境跑单元测试与批量平衡仿真 |
 | 路径 | 全部用相对路径，以项目根为工作目录 | 不单独维护路径模块，改目录就是改字符串 |
 | 日志 | `colorlog` 彩色控制台 + 可选文件输出（默认关） | 开发期一眼看清「哪个模块 / 什么级别」 |
-| 存档 | `saves/*.json`，带 `schema_version` + 原子写 | 崩溃不损坏存档；后续加字段可迁移 |
+| 存档 | `saves/*.json`，带 `schema_version` + 原子写 ⏳ | 崩溃不损坏存档；后续加字段可迁移 |
+
+**术语（全项目统一，代码与日志里不再混用）**
+
+| 词 | 含义 | 来源 |
+| --- | --- | --- |
+| **tps** | 每秒逻辑步数（ticks per second） | `Game.tps` ← `time.tps`，默认 30 |
+| **tick** | 一个逻辑步，固定时长 `Game.tick_dt` | `Game.tick_count` 计数 |
+| **fps** | 每秒渲染帧数，**不设上限** | `_render_meter` 实测 |
+| **frame_dt** | 这一帧真实经过的秒数 | `perf_counter()` 差值 |
 
 **明确不做（v1 非目标）**：联机、手机移植、无尽/小游戏模式、Dr. Zomboss Boss 战、3D/粒子物理。
 
@@ -29,19 +45,19 @@
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ 入口层    main.py ──▶ src/game.py (Game: 主循环 / 场景栈)     │
+│ 入口层    main.py ──▶ src/game.py (Game: 初始化 / 主循环)     │
 ├────────────────────────────────────────────────────────────┤
-│ 场景层    scenes/   菜单 · 选关 · 战斗 · 暂停 · 结算 · 设置   │
+│ 场景层    scenes/   菜单 · 选关 · 战斗 · 暂停 · 结算 · 设置   │  ⏳
 ├────────────────────────────────────────────────────────────┤
-│ 表现层    ui/       卡槽 · HUD · 通用控件 · 手持植物光标       │
-│           entities/ 植物 · 僵尸 · 投射物 · 阳光 · 小推车      │
+│ 表现层    ui/       卡槽 · HUD · 通用控件 · 手持植物光标       │  ⏳
+│           entities/ 植物 · 僵尸 · 投射物 · 阳光 · 小推车      │  ⏳
 ├────────────────────────────────────────────────────────────┤
-│ 玩法层    world/    草坪网格 · 波次调度 · 阳光经济 · 碰撞 · 关卡 │
+│ 玩法层    world/    草坪网格 · 波次调度 · 阳光经济 · 碰撞 · 关卡 │  ⏳
 ├────────────────────────────────────────────────────────────┤
-│ 引擎层    core/     场景栈 · 实体基类 · 资源 · 动画 · 音频      │
-│                     事件 · 输入 · 配置 · 计时 · 文本 · 调试    │
+│ 引擎层    core/     配置 · 资源 · reanim · 渲染后端 · 日志      │  ✅（部分）
+│                     场景栈 · 动画 · 音频 · 事件 · 输入 · 计时    │  🚧
 ├────────────────────────────────────────────────────────────┤
-│ 数据层    defs/ (schema+registry+loader) · configs/*.json    │
+│ 数据层    defs/ (schema+registry+loader) · configs/*.json    │  ⏳ / ✅
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -50,111 +66,118 @@
 1. 只能向下依赖，**禁止** `core/` 反向 import `entities/`、`world/`、`scenes/`。
 2. `world/` 不得 `import pygame.display`，只可用 `pygame.Rect`、`Vector2` 等纯数学类型 → 保证可测试。
 3. 跨模块通信只走三条路：`BattleWorld` 持有的数据、`EventBus` 事件、构造函数注入。
-4. 全局单例只允许 `ConfigManager`（配置读写入口）；其余管理器由 `Game` 持有并注入，不做模块级 `global`。
+4. 全局单例**只允许 `ConfigManager`**；其余管理器由 `Game` 持有（`Game.assets` 等），不做模块级 `global`。
+5. 不做纯转发层：只服务一处调用的薄函数直接内联（除非它本身是一段有独立语义的步骤）。
 
 ---
 
 ## 3. 目录结构与职责
 
+状态列对应当前提交，未标注的目录是空目录或仅有 `__init__.py`。
+
 ```
 PVZpy/
-├── main.py                  # 唯一入口：解析启动参数、构造 Game、run()
-├── requirements.txt         # 运行依赖（pygame-ce）
-├── requirements-dev.txt     # 开发依赖（pytest / ruff）
-├── README.md
+├── main.py                       # ✅ 唯一入口：日志初始化 → 打印横幅 → Game → run()，异常带退出码
+├── requirements.txt              # ✅ pygame-ce==2.5.8 / PyOpenGL / colorlog
+├── requirements-dev.txt          # ✅ pytest（ruff 在 3.14 装不上，已注释）
+├── pytest.ini                    # ✅ testpaths=tests, pythonpath=., addopts=-q
+├── README.md                     # ✅ 环境、启动、目录说明
 ├── docs/
-│   ├── ARCHITECTURE.md      # 本文
-│   └── ROADMAP.md           # 分阶段开发计划
-├── assets/                  # 原版资源：按扩展名索引，不依赖目录结构
+│   ├── ARCHITECTURE.md           # 本文
+│   ├── ROADMAP.md                # 分阶段开发计划
+│   └── images/reanim-demo.png    # ✅ 解析器实际渲染结果
+├── assets/                       # ✅ 原版资源：按扩展名索引，不依赖目录结构
 │   ├── images/
-│   │   ├── reanim/          # 146 个 .reanim + 1835 张部件贴图（同一目录）
-│   │   ├── images/          # 背景 / 卡槽 / 按钮 / 铲子等整图
-│   │   ├── audio/bgm/       # 背景音乐（.ogg）
-│   │   ├── audio/sfx/       # 音效（.ogg）
-│   │   └── fonts/           # pvz2.ttf
-│   ├── data/                # 数值表与关卡数据（plants/zombies/levels，待补）
-│   ├── sounds/              # 预留规范目录（当前为空，实际音效在 images/audio）
-│   ├── bgm/                 # 同上
-│   └── fonts/               # 同上，实际字体在 images/fonts
-├── configs/                 # 配置目录：一个 json = 一个 Config 对象
-│   ├── constants.json       # 运行常量（窗口 / tps / 草坪网格），启动时读取
-│   ├── settings.json        # 用户偏好（音量 / 显示），运行期可写回
-│   ├── plants.json          # 植物数值表
-│   ├── zombies.json         # 僵尸数值表
-│   ├── projectiles.json     # 投射物表
-│   └── levels/1-1.json      # 关卡文件；子目录不参与自动加载，按需读取
-├── logs/                    # 运行日志（已 gitignore，FILE_LOGGING 打开才有）
-├── saves/                   # 存档（已 gitignore）
+│   │   ├── reanim/               #   146 个 .reanim + 1835 张部件贴图（同一目录）
+│   │   ├── images/               #   背景 / 卡槽 / 按钮 / 铲子等整图
+│   │   ├── audio/bgm/            #   背景音乐（.ogg）→ AssetKind.MUSIC
+│   │   ├── audio/sfx/            #   音效（.ogg）→ AssetKind.SOUND
+│   │   └── fonts/pvz2.ttf        #   唯一字体
+│   ├── data/                     #   空（预留：数值表与关卡数据）
+│   ├── sounds/  bgm/  fonts/     #   空占位目录，实际资源都在 images/ 下
+├── configs/                      # ✅ 一个 json = 一个 Config 对象
+│   ├── constants.json            #   运行常量（窗口 / tps / 渲染 / 草坪网格）
+│   ├── settings.json             #   用户偏好（音频 / 显示），运行期可写回
+│   └── levels/                   #   空（P5 起放 1-1.json 等，子目录不参与自动加载）
+├── logs/                         # 运行日志（gitignore；FILE_LOGGING=True 才有）
+├── saves/                        # 存档（gitignore）
 ├── tests/
-│   ├── test_lawn.py         # 网格坐标换算 / 占位
-│   ├── test_wave.py         # 波次调度与总数守恒
-│   └── test_smoke.py        # 无头跑 N 帧不崩
+│   ├── helpers.py                # ✅ drive(game, dt, times)：驱动主循环三步
+│   ├── test_config.py            # ✅ Config / ConfigManager 读写往返、dirty、错误定位
+│   ├── test_main.py              # ✅ 横幅行数与宽度一致性
+│   ├── test_smoke.py             # ✅ 无头启动、管理器顺序、常量落地、幂等 shutdown
+│   ├── test_render.py            # ✅ 注册表、接口一致性、软件渲染、真实 GL 往返、回退
+│   ├── test_timing.py            # ✅ tps/fps 解耦：0 步、补多步、封顶、插值、帧率无关
+│   ├── test_assets.py            # ✅ 资源索引、键归一化、缺失回退
+│   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
-    ├── game.py              # Game：启动管理器 → 应用常量 → 建窗口 → 主循环
-    ├── core/                # ── 引擎层：与「僵尸」无关 ──
-    │   ├── logger.py        # 日志：colorlog 彩色控制台 + 可选文件（默认关）
-    │   ├── manager.py       # Manager 基类：startup / update / shutdown 生命周期
-    │   ├── config.py        # Config：单个 json 的读取、点号路径修改、原子保存
-    │   ├── config_manager.py# ConfigManager：单例，遍历 configs/*.json 全量加载
-    │   ├── render/          # 渲染后端：一套接口，多种实现
-    │   │   ├── base.py      # Renderer 抽象（init/clear/present/shutdown）+ RendererError
-    │   │   ├── software.py  # 软件渲染：窗口表面即画布
-    │   │   └── opengl.py    # OpenGL：离屏 Surface → 纹理 → 全屏四边形
-    │   ├── scene.py         # Scene 基类（on_enter/on_exit/handle_event/update/draw）+ SceneManager(栈式)
-    │   ├── entity.py        # Entity / AnimatedEntity / EntityGroup（可叠加渲染、按 layer+sort_key 排序）
-    │   ├── assets.py        # AssetManager：递归索引 assets/，按类型懒加载缓存；缺资源回退占位图
-    │   ├── reanim.py        # reanim 解析器：关键字帧 → Reanim/Track/Frame，含动作段与绘制变换
-    │   ├── animation.py     # Animation(帧序列+fps+loop) / Animator(状态切换 + 单次播放回调)
-    │   ├── audio.py         # AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
-    │   ├── events.py        # EventBus：subscribe/unsubscribe/publish，Event 常量枚举
-    │   ├── input.py         # InputState：鼠标/键盘快照、点击/拖拽语义
-    │   ├── timer.py         # Timer(一次性) / Cooldown(可重置) / Ticker(周期回调)
-    │   ├── text.py          # 文本渲染 LRU 缓存（避免每帧 render）
-    │   └── debug.py         # F1 调试面板：FPS/实体数/命中框/网格/波次状态
-    ├── scenes/              # ── 场景层 ──
-    │   ├── menu_scene.py    # 主菜单：开始 / 选关 / 设置 / 退出
-    │   ├── level_select_scene.py  # 关卡地图（按进度解锁）
-    │   ├── battle_scene.py  # 战斗场景：只做「输入→指令→调 world→渲染」，不含数值规则
-    │   ├── pause_layer.py   # 暂停浮层（覆盖在战斗场景之上，不销毁战斗状态）
-    │   ├── result_scene.py  # 胜利 / 失败结算（掉落奖励、下一关）
-    │   └── settings_scene.py# 音量 / 全屏 / 显示 FPS，写入存档
-    ├── entities/            # ── 表现层：游戏对象 ──
-    │   ├── plant.py         # Plant 基类：格子归属、HP、受伤闪白、铲除、动画状态
-    │   ├── plants/          # sunflower / peashooter / wallnut / cherry_bomb / potato_mine / snow_pea / repeater ...
-    │   ├── zombie.py        # Zombie 基类：X 轴推进状态机、啃食、护甲、减速/冰冻、死亡
-    │   ├── zombies/         # basic / flag / conehead / buckethead / newspaper / pole_vaulting ...
-    │   ├── projectile.py    # Projectile 基类 + pea / snow_pea（直线飞行、穿透、命中回调）
-    │   ├── sun.py           # 阳光：天降漂移 + 花产静止、点击收集、超时消失
-    │   ├── lawnmower.py     # 小推车：触发后横扫整行
-    │   └── effect.py        # 一次性特效：爆炸、咬合火花、掉头、飘字（伤害/阳光 +25）
-    ├── world/               # ── 玩法层：规则与状态 ──
-    │   ├── battle.py        # BattleWorld：战斗状态聚合根，固定顺序推进一帧
-    │   ├── lawn.py          # Lawn：行列↔像素、cells[row][col] 占位表、合法性校验、行内实体分桶
-    │   ├── wave_manager.py  # 波次调度：拖延计时、大波旗标、进度条、剩余僵尸计数、通关判定
-    │   ├── sun_manager.py   # 阳光经济：初始阳光、天降间隔、产出、扣除与余额
-    │   ├── collision.py     # 碰撞判定：行内有序查找最近僵尸、格内植物命中、矩形粗筛
-    │   └── level.py         # 关卡加载与运行时状态（可用植物、背景、波次、特殊规则）
-    ├── ui/                  # ── 表现层：界面 ──
-    │   ├── widgets.py       # Button / Label / Panel / ProgressBar / Toggle（含 hover/press 态）
-    │   ├── seed_bank.py     # 卡槽：卡片绘制、冷却遮罩、阳光不足变灰、选中与切换
-    │   ├── hud.py           # 阳光计数、波次进度条与旗标、暂停按钮
-    │   └── cursor.py        # 手持植物预览：半透明跟随、落位格高亮、非法位置红框
-    ├── defs/                # ── 数据层 ──
-    │   ├── schema.py        # PlantDef / ZombieDef / ProjectileDef / WaveDef / LevelDef（dataclass）
-    │   ├── loader.py        # JSON → dataclass，字段校验与默认值填充，报错定位到文件+键
-    │   └── registry.py      # id → 类 的注册表：JSON 里的 "peashooter" 映射到 Peashooter 类
-    └── save/
-        └── profile.py       # 读写 profile.json：音量、全屏、已解锁关卡、最高进度、schema 迁移
+    ├── game.py                   # ✅ Game：管理器 → 常量 → 窗口 → 主循环
+    ├── core/                     # ── 引擎层：与「僵尸」无关 ──
+    │   ├── logger.py             # ✅ colorlog 彩色控制台 + 可选文件（setup_logging / get_logger）
+    │   ├── manager.py            # ✅ Manager 基类：startup / on_startup / update / on_shutdown / shutdown
+    │   ├── config.py             # ✅ Config：点号路径读写、类型化取值、原子保存
+    │   ├── config_manager.py     # ✅ ConfigManager：单例，遍历 configs/*.json 全量加载
+    │   ├── assets.py             # ✅ AssetManager：递归索引 assets/，按类型懒加载缓存 + 缺失回退
+    │   ├── reanim.py             # ✅ reanim 解析器 + 动作段 + 变换/批量绘制
+    │   ├── render/               # ✅ 渲染后端：一套接口，多种实现
+    │   │   ├── base.py           #    Renderer 抽象（init/clear/present/shutdown）+ RendererError
+    │   │   ├── software.py       #    软件渲染：窗口表面即画布
+    │   │   ├── opengl.py         #    OpenGL：离屏 Surface → 纹理 → 全屏四边形
+    │   │   └── __init__.py       #    RENDERERS 注册表 + create_renderer + available_renderers
+    │   ├── scene.py              # 🚧 Scene 基类 + SceneManager(栈式)
+    │   ├── animation.py          # 🚧 ReanimPlayer（动作段叠加播放）；精灵表 Animation
+    │   ├── audio.py              # 🚧 AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
+    │   ├── events.py             # 🚧 EventBus：subscribe / unsubscribe / publish
+    │   ├── input.py              # 🚧 InputState：鼠标/键盘快照、点击/拖拽语义
+    │   ├── timer.py              # 🚧 Timer / Cooldown / Ticker
+    │   ├── text.py               # 🚧 文本渲染 LRU 缓存
+    │   └── debug.py              # 🚧 F1 调试面板：fps / tps / 实体数 / 网格
+    ├── scenes/                   # ⏳ 全部：menu / level_select / battle / pause_layer / result / settings
+    ├── entities/                 # ⏳ 全部：plant / zombie / projectile / sun / lawnmower / effect
+    ├── world/                    # ⏳ 全部：battle / lawn / wave_manager / sun_manager / collision / level
+    ├── ui/                       # ⏳ 全部：widgets / seed_bank / hud / cursor
+    ├── defs/                     # ⏳ schema / loader / registry
+    └── save/                     # ⏳ profile
 ```
 
 **文件量控制**：`plants/`、`zombies/` 是唯一允许持续增文件的地方（一个角色一个文件）；其余目录文件数保持稳定，新功能优先加方法而不是加模块。
 
 ---
 
-## 4. 运行时数据流
+## 4. 启动与生命周期
 
-### 4.1 主循环（tps 与 fps 解耦）
+### 4.1 启动顺序（不可颠倒）
+
+```
+main()
+ ├─ setup_logging()            日志必须先于一切，否则后面的日志全丢
+ ├─ 打印 BANNER（5 行 ASCII，log.info）
+ └─ Game.__init__
+     ├─ _init_managers()       ConfigManager → AssetManager，逐个 startup(game)
+     │   ├─ ConfigManager.on_startup() → load_all()  读 configs/*.json
+     │   └─ AssetManager.on_startup() → scan()       递归索引 assets/
+     ├─ _apply_constants()     取 constants.json 常量 + settings.json 偏好
+     └─ _init_display()        display.init → 可选 mixer.init → 建后端窗口 → 建 HUD 字体
+Game.run()
+```
+
+`AssetManager` 排在 `ConfigManager` 之后的原因：后续要读 `constants.json` 决定资源根目录。
+
+### 4.2 Manager 基类（`src/core/manager.py`）
+
+| 成员 | 说明 |
+| --- | --- |
+| `name` | 类属性默认名，`Game` 用它查重（重复注册直接 `RuntimeError`） |
+| `startup(game)` | 由 `Game` 调用；**重复调用无副作用**；内部调 `on_startup()` |
+| `on_startup()` / `on_shutdown()` | 子类钩子，默认空实现 |
+| `update(dt)` | 每个 tick 调一次，`dt` 恒为 `tick_dt` |
+| `shutdown()` | 由 `Game` **逆序**调用，异常吞掉只记日志（保证其余管理器仍能收尾） |
+| `game` / `started` | 只读属性；未启动时访问 `game` 抛 `RuntimeError` |
+
+新增管理器只有两步：继承 `Manager` 实现 `on_startup` / `on_shutdown`，在 `Game._init_managers` 里 `self._register_manager(XxxManager())`。
+
+### 4.3 主循环（tps 与 fps 解耦）
 
 逻辑以固定步长推进，渲染不限帧率。两者用累加器衔接，**逻辑结果与机器性能无关**：
 
@@ -170,8 +193,6 @@ Game.run()
       draw()                                      # 步骤 3：每帧必画 → renderer.present()
 ```
 
-两个词不要混用：**tps** 是逻辑步频率（`time.tps`，默认 30），**fps** 是渲染帧频率（不设上限）。
-
 由此产生两种正常情形，都不需要特判：
 
 | 情形 | 表现 |
@@ -179,12 +200,20 @@ Game.run()
 | fps 高于 tps（高刷屏 / 轻负载） | 一帧推进 **0 个**逻辑步，`interpolation_alpha` 连续变化，画面仍平滑 |
 | fps 低于 tps（掉帧 / 切后台回来） | 一帧补多个逻辑步；超过上限则丢弃整步积压，只保留亚步长余量 |
 
-`interpolation_alpha = accumulator / tick_dt ∈ [0, 1)` 是渲染插值用的系数：
+`Game.interpolation_alpha = accumulator / tick_dt ∈ [0, 1)` 是渲染插值用的系数：
 实体保存上一逻辑步与当前逻辑步的位置，绘制时按 alpha 插值，即可在 30 tps 下得到任意 fps 的平滑运动。
+
+三道刹车，防止「越补越慢」的雪崩：
+
+| 参数 | 作用 |
+| --- | --- |
+| `time.max_frame_time`（0.25s） | 单帧时长封顶：切后台、拖窗口、断点回来不会一次补几十帧 |
+| `time.max_updates_per_frame`（5） | 单帧最多补几步；超出则 `accumulator %= tick_dt` 丢弃整步积压，并告警一次 |
+| 告警节流 | `_lag_warned` 只在「刚掉队」时记一条，不刷屏 |
 
 > 未用「可变 dt」：可变步长会让物理/冷却/波次的结果随帧率漂移，也让回放与无头测试不可复现。
 
-### 4.2 战斗一帧的固定推进顺序（`BattleWorld.update`）
+### 4.4 战斗一帧的固定推进顺序（`BattleWorld.update`）⏳
 
 顺序即规则，写死不可乱，避免「僵尸已死却仍啃了一口」这类竞态：
 
@@ -199,7 +228,7 @@ Game.run()
 9. **胜负判定**：僵尸到家 → 失败；波次全清且场上无僵尸 → 胜利
 10. **UI 同步**：阳光数、冷却比例、进度条、剩余僵尸
 
-### 4.3 关键数据流（一次射击）
+### 4.5 关键数据流（一次射击）⏳
 
 ```
 Peashooter.update → 冷却就绪 → BattleWorld.spawn(Pea)
@@ -210,7 +239,107 @@ zombie.hp <= 0   → publish(ZOMBIE_DIED) → WaveManager.remaining-- , 概率�
 
 ---
 
-## 5. 渲染后端（可切换）
+## 5. 配置系统
+
+配置是「一个 JSON 文件 → 一个 `Config` 对象」，`ConfigManager` 在启动时把 `configs/*.json` 全量加载。
+**子目录不参与自动加载**（`configs/levels/` 按需读取），非 `.json` 文件忽略。
+
+### 5.1 `Config`（`src/core/config.py`）
+
+```python
+cfg = game.configs.get_config("constants")
+
+cfg.require_int("window.width")     # 800；缺失或类型不符 → ConfigError（带键名 + 文件路径）
+cfg.get("lawn.rows", 5)             # 点号路径，可带默认值
+cfg.get("waves.1.zombies")          # 列表用整数下标
+cfg.set("lawn.cols", 10)            # 中间层不存在会自动创建；置 dirty
+cfg.save()                          # tmp + os.replace 原子写
+```
+
+| 分类 | 方法 |
+| --- | --- |
+| 读取 | `get` / `has` / `require` / `get_int` / `get_float` / `get_str` / `get_bool` / `get_list` / `get_dict` / `require_int` / `require_float` / `require_str` / `require_bool` |
+| 修改 | `set` / `update(values, deep=True)` / `remove` |
+| 载入保存 | `from_file` / `reload` / `save(path=None)` |
+| 其他 | `dirty` / `to_dict()`（深拷贝）/ `keys()` |
+
+**错误必须响亮**：JSON 语法错带 `line/column`，缺键带键名与文件路径，类型不符带实际值。
+不静默用默认值——配置错了要马上发现，而不是带着半套默认跑出诡异 bug。
+
+### 5.2 `ConfigManager`（`src/core/config_manager.py`）
+
+**全局唯一单例**。`ConfigManager()` 反复调用拿到同一个对象；换 `config_dir` 会清空重载（测试常用）。
+
+| 方法 | 说明 |
+| --- | --- |
+| `load_all()` | 遍历 `*.json` 全量加载，返回 `{name: Config}` |
+| `load(name, path=None)` / `reload(name)` / `reload_all()` / `unload(name)` / `clear()` | 单文件级操作 |
+| `get_config(name)` / `try_get_config(name)` | 取配置；前者缺失抛 `ConfigError` 并列出已加载项，后者返回 `None` |
+| `get(name, key, default)` / `set(name, key, value)` / `save(name)` / `save_all(only_dirty=True)` | 透传到 `Config` |
+| `names()` / `in` / `[...]` / `len()` / 迭代 | 容器协议 |
+
+### 5.3 `configs/constants.json`（全字段）
+
+| 键 | 类型 | 当前值 | 用途 |
+| --- | --- | --- | --- |
+| `app.name` | str | `PVZpy` | 应用名（HUD 左下角） |
+| `app.title` | str | `PVZpy · 植物大战僵尸重制版` | 窗口标题 |
+| `app.version` | str | `0.1.0` | 版本号 |
+| `window.width` / `window.height` | int | 800 / 600 | 窗口尺寸，必须 > 0 |
+| `window.resizable` | bool | false | 可缩放窗口 |
+| `window.centered` | bool | true | 居中（设 `SDL_VIDEO_CENTERED`） |
+| `window.fullscreen` | bool | false | 全屏 |
+| `window.vsync` | bool | false | 垂直同步 |
+| `render.background` | [r,g,b] | `[22,24,26]` | 每帧清屏色 |
+| `time.tps` | int | **30** | 逻辑步频率，必须 > 0 |
+| `time.max_frame_time` | float | 0.25 | 单帧时长上限，必须 ≥ `tick_dt` |
+| `time.max_updates_per_frame` | int | 5 | 单帧补帧上限，必须 ≥ 1 |
+| `lawn.cols` / `lawn.rows` | int | 9 / 5 | 草坪列行数 |
+| `lawn.cell_width` / `lawn.cell_height` | int | 80 / 96 | 格子像素尺寸 |
+| `lawn.origin_x` / `lawn.origin_y` | int | 40 / 96 | 草坪左上角像素坐标 |
+| `lawn.mower_x` | int | 16 | 小推车 x |
+
+校验失败一律抛 `ConfigError`（如 `time.tps must be positive, got 0`），不会带着非法值继续启动。
+
+### 5.4 `configs/settings.json`（全字段）
+
+| 键 | 类型 | 当前值 | 用途 |
+| --- | --- | --- | --- |
+| `audio.master` / `audio.bgm` / `audio.sfx` | float | 0.8 / 0.6 / 0.8 | 音量（P1 音频管理器读取） |
+| `audio.muted` | bool | false | 静音 |
+| `display.show_fps` | bool | true | HUD 是否显示 fps / tps |
+| `display.fullscreen` | bool | false | 全屏 |
+| `display.renderer` | str | `software` | 后端名，见 §7 |
+| `gameplay.speed` | float | 1.0 | 游戏速度倍率（P5 起接入） |
+| `gameplay.auto_collect_sun` | bool | false | 自动收集阳光（调试用） |
+
+`settings.json` 是**可选**文件：不存在时全部走代码默认值（`try_get_config`）。
+
+---
+
+## 6. 日志系统
+
+只在 `main.py` 调一次 `setup_logging()`，其余模块用 `get_logger(__name__)`。
+
+```python
+LOG_LEVEL = logging.DEBUG          # 默认级别
+FILE_LOGGING = False               # True 则额外写 logs/YYYY-MM-DD_HH-MM-SS.log
+```
+
+| 项 | 行为 |
+| --- | --- |
+| 命名空间 | 全部挂在 `pvzpy` 下；`src/core/config.py` → `pvzpy.core.config`（自动去 `src.` 前缀） |
+| `propagate = False` | 不回传给 root logger —— 所以**不要用模块级 `logging.info`**，日志会消失 |
+| 控制台格式 | `[时间][模块][级别] 消息`，级别/模块/时间分色 |
+| 非 tty | 自动退化为纯文本格式（重定向到文件时不会出现 ANSI 乱码） |
+| 环境变量 | `PVZPY_LOG_LEVEL=WARNING` 可临时覆盖级别 |
+| 重复调用 | 只有第一次生效，方便测试里反复构造 `Game` |
+
+`PyOpenGL` 的 debug logger 会被调高到 WARNING，静音它那条「No numpy module present」噪音（只影响加速路径）。
+
+---
+
+## 7. 渲染后端（可切换）
 
 `configs/settings.json` 的 `display.renderer` 用**字符串**选后端：
 
@@ -224,21 +353,25 @@ zombie.hp <= 0   → publish(ZOMBIE_DIED) → WaveManager.remaining-- , 概率�
 > **不自带 GL 函数绑定**（`pygame.opengl` 在 pygame 2 已移除），所以 GL 调用必须经 PyOpenGL。
 > 这也决定了 GL 后端是「CPU 合成 + GPU 贴图」的混合管线，而不是逐精灵 GL 调用。
 
-### 5.1 统一接口
+### 7.1 统一接口
 
 ```python
 renderer.init(w, h, *, title, vsync, resizable, fullscreen, hidden)
-renderer.surface          # 统一绘制目标
-renderer.clear(color)     # 清屏
+renderer.surface          # pygame.Surface，统一绘制目标
+renderer.clear(color)     # 纯色清空
 renderer.present()        # 呈现到窗口
-renderer.shutdown()
+renderer.shutdown()       # 可重复调用
+
+renderer.name             # 'software' / 'opengl'，配置里用的就是它
+renderer.size             # (w, h)
+renderer.ready            # 是否初始化完成
 ```
 
-游戏侧的绘制只接收一个 `Surface`，内部没有任何后端分支：
+游戏侧只有一处绘制，且没有任何后端分支：
 
 ```python
 def draw(self) -> None:
-    surface = self.renderer.surface
+    surface = self.renderer.surface   # 唯一的通用入口
     surface.fill(self.background)
     surface.blit(sprite, (x, y))
     self.renderer.present()
@@ -251,26 +384,133 @@ software:  Surface == 窗口表面                    draw → flip
 opengl:    Surface(离屏) → 纹理 → 全屏四边形        draw → glTexSubImage2D → flip
 ```
 
-### 5.2 后端的自检
+新增后端三步：继承 `Renderer` 实现 `_init_window` / `clear` / `present` → 在 `render/__init__.py` 的 `RENDERERS` 注册一行 → 配置里填名字。
+
+### 7.2 后端的自检
 
 `opengl` 后端在初始化时做两件事，避免「窗口开了但画面是黑的」这类静默故障：
 
 1. **探测固定管线**：core profile 下 `glBegin` 会失败 → 立即抛 `RendererError`，交给 Game 回退
 2. **首帧检查**：`present()` 后查一次 `glGetError()`，有错记警告（只查一次，避免每帧停顿）
 
-### 5.3 失败处理
+本机实测：`OpenGL 4.6.0 / Intel UHD Graphics 750`，软件渲染约 1200 fps，OpenGL 约 550 fps（同场景）。
+
+### 7.3 失败处理
 
 | 情况 | 行为 |
 | --- | --- |
 | 配置写了不认识的名字（如 `vulkan`） | 警告 → 用 `software` |
-| 缺 PyOpenGL / 驱动不支持 / 无 GL 上下文 | 警告 → 重置显示 → 用 `software` |
+| 缺 PyOpenGL / 驱动不支持 / 无 GL 上下文 | 警告 → **重置显示**（`display.quit()` + `init()`）→ 用 `software` |
 | 两个后端都起不来 | `SystemExit`，日志说明原因 |
 
 结论：**换渲染器永远不该让游戏起不来**。
 
 ---
 
-## 6. 实体模型
+## 8. 资源系统
+
+### 8.1 `AssetManager`（`src/core/assets.py`）
+
+原版资源是散着放的（贴图、ogg、字体、reanim 混在几个目录里），所以**不假设固定子目录**，
+而是递归扫描整个 `assets/`，按扩展名归类，以归一化名字为键：
+
+| `AssetKind` | 扩展名 | 规模（当前） |
+| --- | --- | --- |
+| `IMAGE` | png / jpg / jpeg / bmp / gif | 1846 |
+| `SOUND` | ogg / wav / mp3 / au（路径不含 `bgm`） | 48 |
+| `MUSIC` | 同上，但路径里有 `bgm` 目录 | 2 |
+| `FONT` | ttf / otf | 1 |
+| `REANIM` | reanim | 146 |
+| `DATA` | json / txt / csv | 1 |
+
+```python
+game.assets.image("PeaShooter_Head")       # 也可写 IMAGE_REANIM_PEASHOOTER_HEAD
+game.assets.sound("plant")                 # mixer 没起来 / 缺文件 → None
+game.assets.music_path("mainmenu")         # 音乐只给路径，避免大文件常驻内存
+game.assets.font("pvz2", 20)               # 缺字体 → pygame 内置字体
+game.assets.reanim("PeaShooter")           # 唯一会抛异常的方法
+game.assets.has("image", key) / names(kind) / stats() / path(kind, key)
+```
+
+| 特性 | 说明 |
+| --- | --- |
+| 懒加载 + 永久缓存 | 第一次访问才读盘，之后同一对象重复返回 |
+| `convert_alpha` | 仅在有显示表面时做，无头环境下保持原始格式 |
+| 缺失只报一次 | `_missing_reported` 去重，不会每帧刷日志 |
+| 重名折叠 | 同名资源浅目录优先（根目录的规范素材胜过子目录副本） |
+
+**缺失回退策略**
+
+| 类型 | 缺失时 |
+| --- | --- |
+| 图片 | 32×32 品红底 + 白色对角叉占位图（一眼看出缺图，尺寸固定不破坏布局调试） |
+| 音效 | `None` |
+| 音乐 | `None` |
+| 字体 | pygame 内置字体 |
+| reanim | **抛 `ReanimError`**——动画缺失没有合理占位物，必须开发期暴露 |
+
+### 8.2 键归一化
+
+```
+IMAGE_REANIM_PEASHOOTER_HEAD  ─┐
+                               ├─▶  peashooterhead  ──▶  PeaShooter_Head.png
+PeaShooter_Head.png           ─┘
+```
+
+规则：去扩展名 → 小写 → 删除所有 `_ - 空格` → 剥掉 `imagereanim` / `image` / `reanim` 前缀。
+因此**不需要维护 ID→文件名的映射表**；1617 个图片 ID 里只有 7 个真的没有对应文件
+（`SPOTLIGHT`、`PLANTSHADOW`、`STORE_SPEECHBUBBLE` 等），绘制时自动跳过。
+
+### 8.3 reanim 动画格式
+
+原版动画不是精灵表，而是 PopCap 的 reanim 关键帧格式（`assets/images/reanim/*.reanim`，纯文本 XML 片段）。
+`src/core/reanim.py` 解析成 `Reanim → ReanimTrack → ReanimFrame`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `<x> <y>` | 图片**左上角**的落点，y 轴向下 |
+| `<sx> <sy>` | 以左上角为中心的缩放倍率 |
+| `<kx>` | 旋转角，**单位是度**，顺时针，绕左上角 |
+| `<a>` | 透明度 0~1，与图片自身 alpha 相乘 |
+| `<f>` | 图片索引，`-1` 表示本帧不画 |
+| `<i>` | 图片 ID，如 `IMAGE_REANIM_PEASHOOTER_HEAD` |
+
+**三条必须记住的规则**
+
+1. **帧只写变化量**：缺省字段沿用上一帧，解析时逐帧接力，所以拿到的每个 `ReanimFrame` 都是完整状态。
+2. **`tracks` 顺序就是绘制顺序**：下标 0 在最底层。向日葵花瓣轨道定义在花脸之前，顺序绘制时花瓣自然被脸挡住——用真实资源比对过。
+3. **一个 reanim 串着多个动作段**：豌豆射手 `anim_idle`（4-28）只驱动身体，`anim_head_idle`（29-53）只驱动头，`anim_shooting`（54-78）只驱动头，`anim_full_idle`（79-103）才是全身。
+   用 `actions()` 取段，分别推进后**叠加**绘制；直接 `pose(i)` 只会拿到半个角色。
+
+**数据结构与 API**
+
+| 类型 | 关键成员 |
+| --- | --- |
+| `Reanim` | `fps` / `name` / `tracks` / `track_names` / `frame_count` / `duration`；`track(name)` / `require_track` / `actions()` / `action(name)` / `require_action` / `pose(index)` / `sample(position, loop=True, interpolate=True)`（`position` 是帧位置，可以是小数） |
+| `ReanimTrack` | `name` / `frames` / `images` / `frame_at(i)` / `visible_ranges()`（返回 `[(start, end), ...]` 可见区间）/ `is_action` |
+| `ReanimFrame` | `x` / `y` / `sx` / `sy` / `kx` / `ky` / `alpha` / `image` / `visible` / `text` / `font` |
+| `ReanimAction` | `name` / `start` / `end` / `length` / `contains(i)` |
+| `PoseItem` | `track` / `image` / `x` / `y` / `sx` / `sy` / `kx` / `alpha` —— 渲染层只需要这些 |
+
+```python
+from src.core.reanim import draw_pose
+
+anim = assets.reanim("PeaShooter")
+order = {name: i for i, name in enumerate(anim.track_names)}
+
+# 身体段 + 头部段叠加，才是完整角色
+merged = sorted(anim.pose(10) + anim.pose(40), key=lambda it: order[it.track])
+draw_pose(surface, merged, (x, y), assets.image)   # origin = 动画局部坐标 (0,0) 的屏幕位置
+```
+
+`draw_pose` 返回实际画出的图层数（缺图的跳过不计）。`transform_image(image, sx, sy, kx, alpha)`
+按 reanim 语义变换单张图，返回 `(surface, dx, dy)`，内置 512 条缓存（同一图/尺寸/角度只算一次）。
+
+**全量验证**：146 个文件 / 2694 轨道 / 404950 帧全部解析成功，`tests/test_reanim.py` 同时校验轨道数与帧数，任何字段错位都会立刻失败。
+
+---
+
+## 9. 实体模型 ⏳
 
 ```
 Entity            pos, layer, alive, update(dt, world), draw(surface)
@@ -285,7 +525,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
  └─ Effect          一次性动画，播完自毁
 ```
 
-**为什么不用组件化**：植物与僵尸的行为差异在「状态机 + 数值」，不在「属性拼装」。用 `Plant`/`Zombie` 两个基类 + 子类覆写 `behavior()` 钩子，配合 JSON 数值，新增一个豌豆射手的近亲只需 ~30 行。
+**为什么不用组件化**：植物与僵尸的行为差异在「状态机 + 数值」，不在「属性拼装」。用 `Plant`/`Zombie` 两个基类 + 子类覆写钩子，配合 JSON 数值，新增一个豌豆射手的近亲只需 ~30 行。
 
 **碰撞策略（性能关键，不做 O(n²) 全遍历）**
 
@@ -300,7 +540,10 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 7. 数据驱动设计
+## 10. 数据驱动设计 ⏳
+
+> 当前 `configs/` 下只有 `constants.json` 与 `settings.json`。
+> 下面这些表在 P3/P4 落地，格式先定下来，避免到时边写边改。
 
 `configs/plants.json`（节选）：
 
@@ -313,7 +556,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
     "hp": 300,
     "class": "Peashooter",
     "attack": { "kind": "shoot", "damage": 20, "interval": 1.4, "projectile": "pea" },
-    "art": { "sheet": "plants/peashooter.png", "frame": [80, 100], "fps": 8 }
+    "anim": "PeaShooter"
   }
 }
 ```
@@ -324,7 +567,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 {
   "id": "1-1",
   "name": "白天 · 前院",
-  "background": "background/day_front.png",
+  "background": "background/day_front",
   "rows": 5,
   "cols": 9,
   "initial_sun": 50,
@@ -338,34 +581,12 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 }
 ```
 
-**约定**：JSON 只放数值与资源路径，行为写在类里（`"class"` 字段交给 `registry.py` 反射实例化）；加载失败必须抛出「文件 + 键路径」的明确错误，不静默用默认值。
-
-### 7.1 动画资源（reanim）
-
-原版动画不是精灵表，而是 PopCap 的 reanim 关键帧格式（`assets/images/reanim/*.reanim`）。
-`src/core/reanim.py` 把它解析成 `Reanim → ReanimTrack → ReanimFrame`：
-
-| 字段 | 含义 |
-| --- | --- |
-| `<x> <y>` | 图片**左上角**的落点，y 轴向下 |
-| `<sx> <sy>` | 以左上角为中心的缩放倍率 |
-| `<kx>` | 旋转角，**单位是度**，顺时针，绕左上角 |
-| `<a>` | 透明度 0~1，与图片自身 alpha 相乘 |
-| `<f>` | 图片索引，`-1` 表示本帧不画 |
-| `<i>` | 图片 ID，如 `IMAGE_REANIM_PEASHOOTER_HEAD` |
-
-三条必须记住的规则：
-
-1. **帧只写变化量**：缺省字段沿用上一帧，解析时就地接力，所以拿到的每个 `ReanimFrame` 都是完整状态。
-2. **`tracks` 顺序就是绘制顺序**：下标 0 在最底层。向日葵的花瓣轨道定义在花脸之前，顺序绘制时花瓣自然被脸挡住——这一点用真实资源比对过。
-3. **一个 reanim 串着多个动作段**：豌豆射手的 `anim_idle`（4-28）只驱动身体，`anim_head_idle`（29-53）只驱动头，`anim_shooting`（54-78）只驱动头，`anim_full_idle`（79-103）才是全身。用 `actions()` 取段，分别推进后**叠加**绘制；直接 `pose(i)` 只会拿到半个角色。
-
-资源 ID 与文件名是解耦的：`IMAGE_REANIM_PEASHOOTER_HEAD` 经 `normalize_key` 归一化成
-`peashooterhead`，与 `PeaShooter_Head.png` 命中同一索引项，因此不需要维护映射表。
+**约定**：JSON 只放数值与资源名，行为写在类里（`"class"` 字段交给 `registry.py` 反射实例化）；
+加载失败必须抛出「文件 + 键路径」的明确错误，不静默用默认值。
 
 ---
 
-## 8. 全局约定
+## 11. 全局约定
 
 **坐标与网格**（`configs/constants.json` 的 `lawn` 段，全项目唯一来源）
 
@@ -386,44 +607,66 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 **命名**
 - 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（可调数值放 `configs/*.json`，Python 里只留编译期常量）。
-- 资源 id 与文件名一致：`plants.json` 的 `"peashooter"` ↔ `assets/images/plants/peashooter.png`。
+- 资源名宽松匹配（见 §8.2），不强制文件名与代码 id 一致。
 - 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
 
-**代码风格**：全量类型注解；纯数据用 `@dataclass(slots=True)`；每帧热路径（update/draw）内禁止创建 `Surface`、禁止字符串拼接渲染、禁止 `import`。
+**代码风格**
+- 全量类型注解；纯数据用 `@dataclass(frozen=True, slots=True)`。
+- 每帧热路径（`update` / `draw`）内禁止创建 `Surface`、禁止字符串拼接渲染、禁止 `import`。
+- 不为「只有一处调用且没有独立语义」的代码造函数；有独立语义的步骤（如 `_create_renderer` 的「选后端 + 回退 + 重置显示」）才抽出来。
 
 ---
 
-## 9. 性能与可测试性
+## 12. 性能与可测试性
 
 **性能预算**：30 tps 下，峰值约 120 僵尸 + 40 植物 + 60 投射物；渲染 fps 不设上限，只要每帧耗时 < 33.3 ms 就不会因掉帧触发补帧。
 
-- 精灵表首次加载后缓存并按需 `convert_alpha()`；缩放后的帧另行缓存，不每帧 `transform.scale`。
-- 文本用 LRU 缓存（`core/text.py`），阳光数变化才重渲染。
+- 贴图首次加载后缓存并按需 `convert_alpha()`；reanim 变换结果按 `(图, 尺寸, 角度)` 缓存 512 条，不每帧 `smoothscale + rotate`。
+- 文本用 LRU 缓存（`core/text.py` ⏳），阳光数变化才重渲染。
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**可测试性**
+**测试（当前 57 例，`pytest` 直接跑，无需窗口）**
 
-- `Lawn`、`WaveManager`、`SunManager`、伤害结算全是纯 Python，`pytest` 直接跑，不需要窗口。
-- `tests/test_smoke.py`：`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy` 下加载 1-1 关卡空跑 600 帧，断言无异常、实体数收敛。
-- 平衡性靠脚本：无 GUI 批量跑「给定阵容 vs 给定波次」，输出平均剩余血量，避免靠手感调数值。
+| 文件 | 覆盖 |
+| --- | --- |
+| `test_config.py` | 点号路径读写往返、`dirty` 标记、`reload` 回滚、缺键/类型/非法 JSON 报错定位、单例唯一性 |
+| `test_main.py` | 横幅 5 行内容与等宽（防止误改导致图形错位） |
+| `test_smoke.py` | 无头启动、管理器注册顺序、常量落地、`shutdown` 幂等 |
+| `test_render.py` | 注册表、两后端接口一致性、软件渲染往返、真实 GL 隐藏窗口往返（无 GL 自动 skip）、回退路径 |
+| `test_timing.py` | 9 个用例：不足一步不推进、余量累计、掉帧补多步、超长帧封顶、1 秒切 240 帧与 12 帧都得到 30 步 |
+| `test_assets.py` | 目录索引、键归一化、重名折叠、缺失回退（占位图 / None / 内置字体） |
+| `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
+
+**无头约定**：`tests/*.py` 顶部统一
+
+```python
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+```
+
+驱动主循环用 `tests/helpers.drive(game, dt, times)`（依次调 `handle_event / update / draw`），
+不用另造入口——`Game` 只暴露 `run()` 一个循环。
+
+**未来的平衡性测试**：无 GUI 批量跑「给定阵容 vs 给定波次」，输出平均剩余血量，不靠手感调数值。
 
 ---
 
-## 10. 风险与对策
+## 13. 风险与对策
 
 | 风险 | 影响 | 对策 |
 | --- | --- | --- |
-| Python 3.14 生态新（已实测 pygame-ce 2.5.8 可用） | 依赖装不上 | 锁定版本到 `requirements.txt`；不引入冷门 C 扩展 |
-| 缺少美术资源 | 开发阻塞 | 所有贴图走 `AssetManager`，缺失时回退「纯色矩形 + 角色首字」占位，进度不被卡住 |
-| 音频延迟/爆音 | 手感差 | `mixer.pre_init(44100, -16, 2, 512)`；BGM 与 SFX 分离通道 |
+| Python 3.14 生态新 | 依赖装不上 | 已实测 pygame-ce 2.5.8 / PyOpenGL 3.1.10 / colorlog 可用；锁定版本；不引入冷门 C 扩展。`ruff` 在 3.14 装不上，已从开发依赖注释掉 |
+| 换渲染后端引入分支 | 绘制代码分裂 | 后端只暴露 `surface` + `present`，绘制侧零分支；后端起不来一律回退 `software` |
+| reanim 动作段被误用 | 角色只剩半个 | `actions()` 暴露区间；文档与测试同时约束；`ReanimPlayer`（P1）负责叠加播放，业务侧不再直接算帧号 |
+| 逻辑掉队（卡顿/断点） | 一次补几十帧、后续持续落后 | `max_frame_time` 封顶 + `max_updates_per_frame` 限步 + 丢积压 + 告警节流 |
 | 帧率抖动导致穿模 | 僵尸穿过植物 | 逻辑走固定步长，不存在 dt 抖动；投射物仍用「本步移动距离」做扫掠判定而非点判定 |
-| 数值膨胀难调 | 关卡不平衡 | 全部数值进 JSON；写平衡脚本批量跑 |
-| 资源体积撑大 git | 仓库臃肿 | 单文件 < 2MB，Sprite 合表；超限再引入 Git LFS |
+| 数值膨胀难调 | 关卡不平衡 | 全部数值进 JSON；P8 写平衡脚本批量跑 |
+| 资源体积撑大 git | 仓库臃肿 | 当前 34MB / 2082 文件已可接受；若后续频繁替换素材，改用 Git LFS |
 
 ---
 
-## 11. 提交规范
+## 14. 提交规范
 
 `<type>: <简述>`，type ∈ `feat` / `fix` / `refactor` / `docs` / `chore` / `test` / `balance`。
 每个阶段结束一次提交，提交信息带阶段号，例：`feat(P3): 种植交互与阳光经济闭环`。
