@@ -281,6 +281,93 @@ def test_click_skips_intro(scene: MenuScene, game: Game) -> None:
     assert scene.intro_running is False
 
 
+def _advance_intro(scene: MenuScene, frame: int) -> None:
+    """把开场推进到第 ``frame`` 帧（开场中 ``update`` 只走动画）。"""
+    assert scene._player is not None
+    assert scene._anim is not None
+    step = 1.0 / scene._anim.fps
+    while (scene._player.frame_of("open") or 0) < frame:
+        scene.update(step)
+
+
+def _mean_luma(surface: pygame.Surface, rect: pygame.Rect) -> float:
+    total = 0
+    count = 0
+    for y in range(rect.top, rect.bottom, 3):
+        for x in range(rect.left, rect.right, 3):
+            color = surface.get_at((x, y))
+            total += color.r + color.g + color.b
+            count += 1
+    return total / count / 3
+
+
+def _differing_pixels(first: pygame.Surface, second: pygame.Surface, rect: pygame.Rect) -> int:
+    count = 0
+    for y in range(rect.top, rect.bottom, 2):
+        for x in range(rect.left, rect.right, 2):
+            a = first.get_at((x, y))
+            b = second.get_at((x, y))
+            if abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) > 24:
+                count += 1
+    return count
+
+
+def test_intro_shifts_the_buttons_with_the_board(scene: MenuScene) -> None:
+    """开场时石板和花瓶跟着版面从屏幕下方升上来，位移不是写死的。
+
+    石板和花瓶挂在版面的**右层**上：第 0 帧差 559px，第 12 帧版面收住后归零。
+    """
+    assert scene._player is not None
+    start = scene._intro_shift(scene._player.pose())
+    assert start[1] > 500  # 还在屏幕下方
+    assert start[0] == 0  # 只上升，不横移
+
+    _advance_intro(scene, INTRO_FRAMES[1] - 8)
+    assert scene._intro_shift(scene._player.pose()) == (0, 0)
+
+
+def test_intro_slabs_are_already_dimmed(scene: MenuScene, game: Game) -> None:
+    """开场期间石板就该是压暗的那一版，不能等落位才「变灰」。
+
+    石板在 reanim 里只有亮图（压暗写在 ImageButton.dim 上），开场若整份交给
+    reanim 直出，落位那一帧会突然暗一半。所以开场也要走我们自己的按钮。
+    """
+    _advance_intro(scene, 30)
+    intro = pygame.Surface(game.screen.get_size())
+    scene.draw(intro)
+
+    skip_intro(scene, game)
+    settled = pygame.Surface(game.screen.get_size())
+    scene.draw(settled)
+
+    for button in scene.buttons[1:]:  # 第一块「冒险」本来就是亮的
+        rect = button.rect.inflate(-24, -24)
+        assert _mean_luma(intro, rect) == pytest.approx(_mean_luma(settled, rect), abs=1.5)
+
+
+def test_intro_shows_the_vase_labels(scene: MenuScene, game: Game) -> None:
+    """花瓶上「选项 / 帮助 / 退出」开场就要有。
+
+    这三张字图不在 reanim 里，是我们按坐标贴的；只在落位后画的话，
+    开场两秒花瓶是空的，落位才冒出字来。
+    """
+    _advance_intro(scene, 30)
+    with_vases = pygame.Surface(game.screen.get_size())
+    scene.draw(with_vases)
+
+    vases = scene._vases
+    scene._vases = []
+    try:
+        without = pygame.Surface(game.screen.get_size())
+        scene.draw(without)
+    finally:
+        scene._vases = vases
+
+    assert vases
+    for vase in vases:
+        assert _differing_pixels(with_vases, without, vase.rect) > 20
+
+
 def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
     """云、草、木牌三段各按各的倍率播，不能被同一个速度拉平。"""
     skip_intro(scene, scene.game)

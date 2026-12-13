@@ -358,12 +358,20 @@ class ImageButton(Widget):
             return True
         return False
 
-    def draw(self, surface: pygame.Surface) -> None:
+    def draw(self, surface: pygame.Surface, *, offset: tuple[int, int] = (0, 0)) -> None:
+        """画按钮。``offset`` 只挪绘制位置、不动命中矩形。
+
+        主菜单开场要用：版面还在往上升的时候，按钮得跟着它的位移一起走，
+        但命中矩形必须留在落位后的位置（开场期间本来也不响应输入）。
+        """
         if not self.visible:
             return
         image = self.hover if self._hover else self._normal_dim
-        offset = self.lift if self._hover else 0
-        surface.blit(image, (self.rect.left, self.rect.top - offset))
+        lift = self.lift if self._hover else 0
+        surface.blit(
+            image,
+            (self.rect.left + offset[0], self.rect.top + offset[1] - lift),
+        )
 
 
 def _shade(surface: pygame.Surface, factor: float) -> pygame.Surface:

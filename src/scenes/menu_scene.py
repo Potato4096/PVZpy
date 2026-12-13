@@ -197,6 +197,10 @@ _FLOWER_TRACKS = frozenset({"flower1", "flower2", "flower3"})
 #: 它得单独一层——云夹在它和树之间，盖住天空又不挡树。
 _SKY_TRACKS = frozenset({"SelectorScreen_BG"})
 
+#: 量版面位移用的参考轨道：开场时整块版面分三层上升（左/中/右各走各的），
+#: 石板和花瓶都挂在**右层**上——实测 f0 到落位差 559px，和 ``BG_Right`` 完全同步。
+_INTRO_REF_TRACK = "SelectorScreen_BG_Right"
+
 _COLOR_FALLBACK_BG = (18, 26, 14)
 
 
@@ -504,10 +508,47 @@ class MenuScene(Scene):
             vase.update(self.game.input)
 
     # ---------------------------------------------------------------- 绘制
+    def _draw_intro(self, surface: pygame.Surface) -> None:
+        """开场：整份 reanim 直出，但石板与花瓶字换成我们自己的那份。
+
+        这两样不能交给 reanim：石板在 reanim 里只有**亮**图（压暗一半写在
+        :class:`ImageButton` 的 ``dim`` 上），花瓶那三张字图压根不在 reanim 里。
+        全交给 reanim 的话，开场两秒它们是「不存在」的，落位那一帧才第一次出现——
+        看着就像木牌掉稳之后按钮才变灰、花瓶才冒出字。所以开场也跳过 reanim 的
+        石板轨道，按版面上升的位移画我们自己的，从第一帧起亮度与字都一致。
+        """
+        assert self._player is not None
+        layers = self._player.pose()
+        draw_pose(
+            surface,
+            (item for item in layers if item.track not in _SLAB_TRACKS),
+            (0, 0),
+            self._image,
+        )
+        shift = self._intro_shift(layers)
+        for button in self._buttons:
+            button.draw(surface, offset=shift)
+        for vase in self._vases:
+            vase.draw(surface, offset=shift)
+
+    def _intro_shift(self, layers: tuple[PoseItem, ...]) -> tuple[int, int]:
+        """版面离落位还差多少像素（开场用，落位后是 ``(0, 0)``）。
+
+        以 :data:`_INTRO_REF_TRACK` 为基准：石板和花瓶跟着右层走，所以这个位移
+        对它们仨都成立。开场第 12 帧版面就收住了，之后恒为 0。
+        """
+        settled = self._settled.get(_INTRO_REF_TRACK)
+        if settled is None:
+            return (0, 0)
+        for item in layers:
+            if item.track == _INTRO_REF_TRACK:
+                return round(item.x - settled.x), round(item.y - settled.y)
+        return (0, 0)
+
     def draw(self, surface: pygame.Surface) -> None:
         if self._player is not None and self._intro_running:
-            # 开场：整段动画自己画，石板也还在往上升
-            self._player.draw(surface, (0, 0))
+            # 开场：整段动画自己画，石板与花瓶字跟着版面一起升（见 _draw_intro）
+            self._draw_intro(surface)
             if self._dialog is not None:
                 self._dialog.draw(surface)
             return
