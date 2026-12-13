@@ -49,7 +49,9 @@
     "resume": "繼續",
     "restart": "重新開始",
     "victory": "關卡完成",
-    "defeat": "殭屍吃掉了你的腦子"
+    "defeat": "殭屍吃掉了你的腦子",
+    "placeholder": "戰鬥場景（P2 起填充）",
+    "back_hint": "ESC 返回選單"
   },
   "plants": {
     "peashooter": "豌豆射手",
@@ -82,6 +84,11 @@
     "manager.starting": "正在啟動管理器 '{name}'",
     "manager.started": "管理器 '{name}' 已啟動",
     "manager.stopping": "正在關閉管理器 '{name}'",
+    "scene.enter": "進入場景 '{name}'",
+    "scene.exit": "離開場景 '{name}'",
+    "scene.pop_empty": "場景堆疊已空，pop 被略過",
+    "scene.too_many_ops": "一帧內場景操作過多，剩餘 {count} 筆留到下一帧",
+    "scene.demo_anim_missing": "示範動畫 '{name}' 不可用：{error}",
     "manager.shutdown_failed": "管理器 '{name}' 關閉時發生錯誤",
     "events.handler_failed": "事件 '{name}' 的監聽者 {handler} 拋出例外",
     "events.backlog": "延遲事件佇列還有 {count} 筆未派發，本次派發已截斷",

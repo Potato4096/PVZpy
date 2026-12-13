@@ -49,7 +49,9 @@
     "resume": "Resume",
     "restart": "Restart",
     "victory": "Level Complete",
-    "defeat": "The zombies ate your brains"
+    "defeat": "The zombies ate your brains",
+    "placeholder": "Battle scene (filled from P2)",
+    "back_hint": "ESC back to menu"
   },
   "plants": {
     "peashooter": "Peashooter",
@@ -82,6 +84,11 @@
     "manager.starting": "starting manager '{name}'",
     "manager.started": "manager '{name}' started",
     "manager.stopping": "shutting down manager '{name}'",
+    "scene.enter": "entered scene '{name}'",
+    "scene.exit": "left scene '{name}'",
+    "scene.pop_empty": "scene stack is empty, pop ignored",
+    "scene.too_many_ops": "too many scene ops in one frame, {count} deferred",
+    "scene.demo_anim_missing": "demo animation '{name}' unavailable: {error}",
     "manager.shutdown_failed": "manager '{name}' failed during shutdown",
     "events.handler_failed": "handler {handler} of event '{name}' raised",
     "events.backlog": "{count} deferred event(s) still pending, dispatch truncated",

@@ -47,15 +47,15 @@
 ┌────────────────────────────────────────────────────────────┐
 │ 入口层    main.py ──▶ src/game.py (Game: 初始化 / 主循环)     │
 ├────────────────────────────────────────────────────────────┤
-│ 场景层    scenes/   菜单 · 选关 · 战斗 · 暂停 · 结算 · 设置   │  ⏳
+│ 场景层    scenes/   菜单 ✅ · 战斗 🚧 · 选关/暂停/结算/设置 ⏳  │  🚧
 ├────────────────────────────────────────────────────────────┤
 │ 表现层    ui/       卡槽 · HUD · 通用控件 · 手持植物光标       │  ⏳
 │           entities/ 植物 · 僵尸 · 投射物 · 阳光 · 小推车      │  ⏳
 ├────────────────────────────────────────────────────────────┤
 │ 玩法层    world/    草坪网格 · 波次调度 · 阳光经济 · 碰撞 · 关卡 │  ⏳
 ├────────────────────────────────────────────────────────────┤
-│ 引擎层    core/     配置 · 资源 · reanim · 渲染后端 · 日志      │  ✅（部分）
-│                     场景栈 · 动画 · 音频 · 事件 · 输入 · 计时    │  🚧
+│ 引擎层    core/     配置 · 资源 · reanim · 渲染后端 · 日志      │  ✅
+│                     场景栈 · 动画 · 音频 · 事件 · 输入 · 计时    │  ✅
 ├────────────────────────────────────────────────────────────┤
 │ 数据层    defs/ (schema+registry+loader) · configs/*.json    │  ⏳ / ✅
 └────────────────────────────────────────────────────────────┘
@@ -117,6 +117,7 @@ PVZpy/
 │   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
 │   ├── test_animation.py         # ✅ 窗口切分、多段叠加、循环/单次/回调、hold、speed
+│   ├── test_scene.py             # ✅ 延迟应用、生命周期钩子、事件下传、只更新栈顶、退订
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -134,7 +135,7 @@ PVZpy/
     │   │   ├── software.py       #    软件渲染：窗口表面即画布
     │   │   ├── opengl.py         #    OpenGL：离屏 Surface → 纹理 → 全屏四边形
     │   │   └── __init__.py       #    RENDERERS 注册表 + create_renderer + available_renderers
-    │   ├── scene.py              # 🚧 Scene 基类 + SceneManager(栈式)
+    │   ├── scene.py              # ✅ Scene 基类 + SceneManager：延迟应用、事件下传、只更新栈顶
     │   ├── animation.py          # ✅ ReanimPlayer：窗口叠加播放、循环/单次、播完回调
     │   ├── audio.py              # ✅ AudioManager：BGM 淡出切曲、SFX 通道池与去抖、三层音量、静音
     │   ├── events.py             # ✅ EventBus：subscribe/unsubscribe/emit/defer，owner 批量退订
@@ -142,7 +143,7 @@ PVZpy/
     │   ├── timer.py              # ✅ Timer / Cooldown / Ticker：只吃 dt，与真实时钟无关
     │   ├── text.py               # ✅ TextRenderer：文本 LRU 缓存、按 anchor 绘制
     │   └── debug.py              # 🚧 F1 调试面板：fps / tps / 实体数 / 网格
-    ├── scenes/                   # ⏳ 全部：menu / level_select / battle / pause_layer / result / settings
+    ├── scenes/                   # 🚧 menu_scene（菜单）、battle_scene（P1 雏形）；其余 ⏳
     ├── entities/                 # ⏳ 全部：plant / zombie / projectile / sun / lawnmower / effect
     ├── world/                    # ⏳ 全部：battle / lawn / wave_manager / sun_manager / collision / level
     ├── ui/                       # ⏳ 全部：widgets / seed_bank / hud / cursor
@@ -197,12 +198,21 @@ Game.run()
 Game.run()
  └─ while running:
       frame_dt = perf_counter() - last            # 实测帧间隔，fps 不做任何限制
-      handle_event()                              # 步骤 1：QUIT / ESC，其余丢弃（P1 起交场景栈）
+      handle_event()                              # 步骤 1：事件先喂 InputState，再交给场景栈
+       ├─ QUIT / F2 由 Game 自己处理（进程级）
+       └─ scenes.apply()                           # 场景在本帧请求的 push/pop 落地
       update(frame_dt)                            # 步骤 2：累加 → 按 tick_dt 补 0..N 个逻辑步
        ├─ accumulator += min(frame_dt, max_frame_time)
-       ├─ while accumulator >= tick_dt: 各管理器 update(tick_dt)
+       ├─ while accumulator >= tick_dt:
+       │    input.begin_tick()                     # 边沿状态交给本步
+       │    各管理器 update(tick_dt)                # 配置/音频等
+       │    scenes.update(tick_dt)                 # 只推进栈顶场景
+       │    input.end_tick()                       # 清边沿，保留按住状态
        └─ 单帧最多补 max_updates_per_frame 步，超出丢弃积压并告警
-      draw()                                      # 步骤 3：每帧必画 → renderer.present()
+      draw()                                      # 步骤 3：每帧必画
+       ├─ scenes.draw(surface)                     # 从上往下画到第一个不透明场景
+       ├─ _draw_hud(surface)                       # 帧率 / 构建信息（文本走缓存）
+       └─ renderer.present()
 ```
 
 由此产生两种正常情形，都不需要特判：
@@ -224,6 +234,26 @@ Game.run()
 | 告警节流 | `_lag_warned` 只在「刚掉队」时记一条，不刷屏 |
 
 > 未用「可变 dt」：可变步长会让物理/冷却/波次的结果随帧率漂移，也让回放与无头测试不可复现。
+
+### 4.3.1 场景栈（`src/core/scene.py`）
+
+主循环的三个步骤都不直接碰具体屏幕，而是转给 `SceneManager`：
+
+| 步骤 | 场景栈做什么 |
+| --- | --- |
+| `handle_event` | 事件从**栈顶向下**传，第一个返回 `True` 的场景截住；没人接就丢弃 |
+| `update` | **只推进栈顶**。暂停菜单一压上去，战斗逻辑自然冻结，不需要额外的 `paused` 标志 |
+| `draw` | 从**最上面那个不透明场景**开始往上画；`opaque=False` 的浮层能看到下层 |
+
+栈操作（`push` / `pop` / `replace`）**不在调用瞬间生效**，先记录、由 `SceneManager.apply()`
+在本帧末统一执行——否则场景在自己的 `update` 里切场景就会改动正在遍历的列表。
+`Game.handle_event` 与 `Game.draw` 各调一次 `apply()`，点击后当帧就能看到新场景。
+
+生命周期钩子：`on_enter(**kwargs)` → 栈顶时 `update` → 被覆盖 `on_pause` →
+重新露出 `on_resume` → `on_exit`。`Scene.on_exit` 默认调 `events.unsubscribe_owner(self)`，
+场景订阅事件后不需要逐个退订。
+
+`replace` 走「摘栈顶但不 resume 下层」的路径，避免下层经历一次多余的 `resume → pause`。
 
 ### 4.4 战斗一帧的固定推进顺序（`BattleWorld.update`）⏳
 
@@ -741,7 +771,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 146 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 158 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -757,6 +787,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_audio.py` | 三层音量相乘与夹取、静音可恢复、同音效去抖窗口、`fade_ms` 切曲挂起与 `update` 落地、无 mixer 全 no-op |
 | `test_text.py` | 同文同参返回同一 Surface、颜色/文本变化各自缓存、`size` 与渲染结果一致、`anchor` 定位、LRU 淘汰顺序 |
+| `test_scene.py` | `push/pop/replace` 延迟到 `apply`、`on_pause/on_resume` 配对、`replace` 不抖动下层、事件从栈顶向下传递、只更新栈顶、`on_exit` 自动退订、空栈 `pop`、自压自的上限 |
 | `test_animation.py` | 时间轴窗口切分（PeaShooter 5 段）、越界夹取、叠加后身体与头同时存在、射击层覆盖头部但不动身体、单次播完回调/`hold` 停帧/`speed` 倍速 |
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
 

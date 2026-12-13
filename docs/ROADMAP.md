@@ -69,7 +69,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 
 **待做**
 
-- [ ] `core/scene.py`：`Scene` 基类（`on_enter` / `on_exit` / `handle_event` / `update` / `draw`）+ `SceneManager` 栈式管理（push / pop / replace）
+- [x] `core/scene.py`：`Scene` 基类（`on_enter` / `on_exit` / `handle_event` / `update` / `draw`）+ `SceneManager` 栈式管理（push / pop / replace）
 - [x] `core/animation.py`：`ReanimPlayer` —— 多个动作段的独立帧游标、按状态切换（idle / shooting / blink）、叠加渲染、循环/单次、播完回调
 - [x] `core/audio.py`：`AudioManager`（BGM 播放/淡出、SFX 通道池、音量、静音、同音效去抖）
 - [x] `core/events.py`：`EventBus` + 事件常量；订阅返回 token，场景销毁时统一退订
@@ -77,7 +77,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 - [x] `core/timer.py`：`Timer` / `Cooldown` / `Ticker`（`dt` 恒为 `tick_dt`，冷却按 tick 累计）
 - [x] `core/text.py`：文本渲染 LRU 缓存 + `assets.font("pvz2", size)`
 - [ ] `core/debug.py`：F1 调试面板（fps / tps / 实体数 / 帧耗时 / 网格）
-- [ ] `scenes/menu_scene.py` 雏形 + 一个空白 `scenes/battle_scene.py`，验证场景切换与栈渲染（按下层仍可见的浮层渲染方式）
+- [x] `scenes/menu_scene.py` 雏形 + 一个空白 `scenes/battle_scene.py`，验证场景切换与栈渲染（按下层仍可见的浮层渲染方式）
 
 **验收**：主菜单点「开始」进入空白战斗场景，ESC 返回菜单；菜单 BGM 能淡出、战斗能切曲；
 调试面板同时显示 fps 与 tps（tps 应稳定在 30）；素材缺失时画面出现品红占位图而不是崩溃。

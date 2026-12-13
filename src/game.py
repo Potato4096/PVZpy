@@ -42,9 +42,13 @@ from src.core.assets import AssetManager
 from src.core.audio import AudioManager
 from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
+from src.core.events import EventBus
 from src.core.i18n import I18n, get_i18n, tr
+from src.core.input import InputState
 from src.core.logger import get_logger
 from src.core.manager import Manager
+from src.core.scene import SceneManager
+from src.core.text import TextRenderer
 from src.core.render import (
     DEFAULT_RENDERER,
     Renderer,
@@ -53,6 +57,7 @@ from src.core.render import (
     available_renderers,
     create_renderer,
 )
+from src.scenes.menu_scene import MenuScene
 
 log = get_logger(__name__)
 
@@ -113,6 +118,13 @@ class Game:
         self._running = False
         self._shutdown_done = False
 
+        # --- 基础设施：不参与 Manager 生命周期，先建好供各管理器使用 ---
+        self.events = EventBus()
+        self.input = InputState()
+        self.text = TextRenderer()
+        self.scenes = SceneManager(self)
+        self._ui_fonts: dict[int, pygame.font.Font] = {}
+
         # --- 运行参数（先给默认值，_apply_constants 后才是配置文件里的值）---
         self.app_name: str = "PVZpy"
         self.title: str = "PVZpy"
@@ -163,6 +175,7 @@ class Game:
         self._init_managers(config_dir)
         self._apply_constants()
         self._init_display()
+        self._start_scenes()
 
         log.info(
             tr(
@@ -269,6 +282,11 @@ class Game:
             )
         )
 
+    def _start_scenes(self) -> None:
+        """初始场景：主菜单。之后场景切换全部由场景自己发起。"""
+        self.scenes.push(MenuScene(self))
+        self.scenes.apply()
+
     def _init_display(self) -> None:
         """建窗口。SDL 环境变量必须在 display.init 之前设置才生效。
 
@@ -307,14 +325,27 @@ class Game:
         )
 
     def _init_hud_font(self) -> None:
-        """按当前语言挑 HUD 字体：内置字体只有拉丁字形，中日韩文会变成方块。"""
+        """HUD 字体跟随语言：中文用系统字体，其余用 pvz2。"""
+        self._hud_font = self.ui_font(_HUD_FONT_SIZE)
+
+    def ui_font(self, size: int) -> pygame.font.Font:
+        """界面字体（带缓存）。切语言时 ``_ui_fonts`` 会清空重建。"""
+        cached = self._ui_fonts.get(size)
+        if cached is not None:
+            return cached
+        font = self._make_ui_font(size)
+        self._ui_fonts[size] = font
+        return font
+
+    def _make_ui_font(self, size: int) -> pygame.font.Font:
+        # 内置字形只有拉丁字母；中日韩文必须借系统字体，否则全是方块
         if not self.i18n.locale.lower().startswith(("zh", "ja", "ko")):
-            self._hud_font = pygame.font.Font(None, _HUD_FONT_SIZE)
-            return
+            return self.assets.font("pvz2", size)
         path = pygame.font.match_font(_CJK_FONTS)
         if path is None:
             log.warning(tr("log.game.no_cjk_font"))
-        self._hud_font = pygame.font.Font(path, _HUD_FONT_SIZE)
+            return pygame.font.Font(None, size)
+        return pygame.font.Font(path, size)
 
     def _create_renderer(self, name: str) -> Renderer:
         """按名字建后端；起不来就退回软件渲染，而不是让游戏挂掉。"""
@@ -410,20 +441,39 @@ class Game:
 
     # ------------------------------------------------------------- 步骤 1
     def handle_event(self) -> None:
-        """处理本帧全部输入事件；未处理的事件直接丢弃，P1 起交给场景栈。"""
+        """处理本帧全部输入事件：进程级按键自己处理，其余交给场景栈。"""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 log.info(tr("log.game.quit_event"))
                 self.quit()
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                continue
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
+                self._toggle_language()
+                continue
+            # 没有场景时（启动失败等）至少留一条 ESC 退出的兜底
+            if (
+                event.type == pygame.KEYDOWN
+                and event.key == pygame.K_ESCAPE
+                and self.scenes.depth == 0
+            ):
                 log.info(tr("log.game.escape"))
                 self.quit()
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
-                # 临时语言切换入口（P7 交给设置界面）：切完写回 settings.json
-                self.i18n.cycle()
-                self.title = self.i18n.t("app.title", default=self.title)
-                pygame.display.set_caption(self.title)
-                self._init_hud_font()
+                continue
+
+            self.input.handle_event(event)
+            self.scenes.handle_event(event)
+
+        # 场景在本帧里请求的 push/pop 在这里统一落地
+        self.scenes.apply()
+
+    def _toggle_language(self) -> None:
+        """F2 临时入口（P7 交给设置界面）：切语言并写回 settings.json。"""
+        self.i18n.cycle()
+        self.title = self.i18n.t("app.title", default=self.title)
+        pygame.display.set_caption(self.title)
+        self._ui_fonts.clear()
+        self.text.clear()
+        self._init_hud_font()
 
     # ------------------------------------------------------------- 步骤 2
     def update(self, frame_dt: float) -> None:
@@ -439,9 +489,13 @@ class Game:
         ticks = 0
         while self._accumulator >= self.tick_dt:
             self._accumulator -= self.tick_dt
+            # 输入边沿按逻辑步生效：一帧 0 步不丢、多步只算一次
+            self.input.begin_tick()
             for manager in self._managers:
                 if manager.started:
                     manager.update(self.tick_dt)
+            self.scenes.update(self.tick_dt)
+            self.input.end_tick()
             self.tick_count += 1
             ticks += 1
 
@@ -481,23 +535,47 @@ class Game:
         surface = renderer.surface
         surface.fill(self.background)
 
-        if self._hud_font is not None:
-            if self.show_fps:
-                text = (
-                    f"{self._render_meter.value:5.1f} FPS"
-                    f"  |  {self._tick_meter.value:4.1f} TPS"
-                )
-                label = self._hud_font.render(text, True, _TEXT_COLOR)
-                surface.blit(label, (self.width - label.get_width() - 10, 8))
-
-            hint = (
-                f"{self.app_name} {self.version}  |  {self.renderer_name}"
-                f"  |  {self.i18n.label}  |  {self.i18n.t('hud.quit_hint')}"
-            )
-            label = self._hud_font.render(hint, True, _TEXT_COLOR)
-            surface.blit(label, (10, self.height - label.get_height() - 8))
+        # 场景在 update 里可能又切了一次（例如战斗结束），画之前再落地一次
+        self.scenes.apply()
+        self.scenes.draw(surface)
+        self._draw_hud(surface)
 
         renderer.present()
+
+    def _draw_hud(self, surface: pygame.Surface) -> None:
+        """最上层的常驻信息：右上角帧率、左下角构建信息。
+
+        用 :class:`TextRenderer` 走缓存——这些文本每帧都一样，没必要反复光栅化。
+        """
+        font = self._hud_font
+        if font is None:
+            return
+
+        # 半透明压条：HUD 会压在任意背景上（菜单是亮草地），不加底会看不清
+        width = surface.get_width()
+        band_height = font.get_height() + 10
+        band = pygame.Surface((width, band_height), pygame.SRCALPHA)
+        band.fill((10, 12, 10, 130))
+        surface.blit(band, (0, 0))
+
+        if self.show_fps:
+            self.text.draw(
+                surface,
+                font,
+                f"{self._render_meter.value:5.1f} FPS  |  {self._tick_meter.value:4.1f} TPS",
+                (width - 10, 8),
+                _TEXT_COLOR,
+                anchor="topright",
+            )
+
+        info = f"{self.app_name} {self.version}  |  {self.renderer_name}  |  {self.i18n.label}"
+        self.text.draw(
+            surface,
+            font,
+            info,
+            (10, 8),
+            _TEXT_COLOR,
+        )
 
     # ================================================================ 退出
     def quit(self) -> None:
@@ -512,6 +590,9 @@ class Game:
             return
         self._shutdown_done = True
         self._running = False
+
+        # 场景先退：它们可能持有动画/音频句柄，得在管理器关掉之前放手
+        self.scenes.clear()
 
         for manager in reversed(self._managers):
             manager.shutdown()

@@ -49,7 +49,9 @@
     "resume": "继续",
     "restart": "重新开始",
     "victory": "关卡完成",
-    "defeat": "僵尸吃掉了你的脑子"
+    "defeat": "僵尸吃掉了你的脑子",
+    "placeholder": "战斗场景（P2 起填充）",
+    "back_hint": "ESC 返回菜单"
   },
   "plants": {
     "peashooter": "豌豆射手",
@@ -82,6 +84,11 @@
     "manager.starting": "正在启动管理器 '{name}'",
     "manager.started": "管理器 '{name}' 已启动",
     "manager.stopping": "正在关闭管理器 '{name}'",
+    "scene.enter": "进入场景 '{name}'",
+    "scene.exit": "离开场景 '{name}'",
+    "scene.pop_empty": "场景栈已空，pop 被忽略",
+    "scene.too_many_ops": "一帧内场景操作过多，剩余 {count} 条留到下一帧",
+    "scene.demo_anim_missing": "演示动画 '{name}' 不可用：{error}",
     "manager.shutdown_failed": "管理器 '{name}' 关闭时出错",
     "events.handler_failed": "事件 '{name}' 的监听者 {handler} 抛出异常",
     "events.backlog": "延迟事件队列还有 {count} 条未派发，本次派发已截断",

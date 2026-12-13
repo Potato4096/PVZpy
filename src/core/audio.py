@@ -190,7 +190,9 @@ class AudioManager(Manager):
         """播放背景音乐。同一首正在播时不重来，返回是否已接受。"""
         if not self.enabled:
             return False
-        if key == self._music_key and self.music_playing:
+        # 已在播这首、且没有待切换的曲子：什么都不做。
+        # 有 pending 说明先前请求过切曲（可能正在淡出），这次要重新裁定。
+        if key == self._music_key and self._pending is None and self.music_playing:
             return True
 
         path = self._music_source(key)
