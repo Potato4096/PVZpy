@@ -1,0 +1,35 @@
+# PVZpy · 植物大战僵尸重制版
+
+用 Pygame 做的植物大战僵尸重制版。单机、2D、固定视角、关卡制塔防。
+
+## 快速开始
+
+```bash
+# 依赖
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+
+# 运行
+.venv/Scripts/python.exe main.py
+```
+
+## 文档
+
+- [架构设计](docs/ARCHITECTURE.md) —— 分层、模块职责、实体模型、数据驱动与全局约定
+- [开发计划](docs/ROADMAP.md) —— P0~P8 分阶段任务清单与里程碑
+
+## 目录
+
+| 路径 | 说明 |
+| --- | --- |
+| `main.py` | 唯一程序入口 |
+| `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
+| `assets/` | 美术、音效、字体、数值配置（`images` / `sounds` / `bgm` / `fonts` / `data`） |
+| `saves/` | 本地存档（已 gitignore） |
+| `tests/` | 单元测试与无头冒烟测试 |
+| `docs/` | 架构与计划文档 |
+
+## 环境
+
+- Python 3.14.7
+- pygame-ce 2.5.8
+- Windows（开发环境），逻辑分辨率 1280×720

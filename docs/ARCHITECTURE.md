@@ -1,0 +1,315 @@
+# PVZpy 架构设计
+
+> 植物大战僵尸重制版 · Pygame 实现
+> 目标：单机、2D、固定视角、数据驱动的关卡制塔防。先做「白天前院 1-1 ~ 1-10」，再做夜间/泳池/屋顶与特殊僵尸。
+
+---
+
+## 1. 技术选型与关键决策
+
+| 决策点 | 选择 | 理由 |
+| --- | --- | --- |
+| 渲染库 | **pygame-ce 2.5.8**（`import pygame`） | Python 3.14 有 cp314 轮子；社区维护版，性能与 API 兼容 pygame 2.x |
+| 运行基线 | 固定逻辑分辨率 **1280×720**，窗口缩放 + 黑边留白 | 所有坐标、美术尺寸、UI 布局只按逻辑分辨率写，窗口拖动/全屏不返工 |
+| 帧率 | 60 FPS 上限，`dt` 秒制并夹在 `[0, 1/30]` | 上百僵尸同屏时掉帧不会导致穿模/瞬移 |
+| 实体模型 | 轻量继承层次（非 ECS） | 实体类型有限（植物/僵尸/投射物/掉落物），继承 + 组合足够，ECS 属过度设计 |
+| 配置驱动 | JSON（植物/僵尸/关卡）→ dataclass | 调数值不改代码；关卡与内容扩展成本最低 |
+| 解耦 | 同步事件总线（`EventBus`） | 僵尸死亡 → 掉阳光/加进度/播特效，无需互相持有引用 |
+| 层级划分 | **逻辑层不依赖 pygame 显示** | `world/` 可在无头环境跑单元测试与批量平衡仿真 |
+| 存档 | `saves/*.json`，带 `schema_version` + 原子写 | 崩溃不损坏存档；后续加字段可迁移 |
+
+**明确不做（v1 非目标）**：联机、手机移植、无尽/小游戏模式、Dr. Zomboss Boss 战、3D/粒子物理。
+
+---
+
+## 2. 分层架构
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ 入口层    main.py ──▶ src/game.py (Game: 主循环 / 场景栈)     │
+├────────────────────────────────────────────────────────────┤
+│ 场景层    scenes/   菜单 · 选关 · 战斗 · 暂停 · 结算 · 设置   │
+├────────────────────────────────────────────────────────────┤
+│ 表现层    ui/       卡槽 · HUD · 通用控件 · 手持植物光标       │
+│           entities/ 植物 · 僵尸 · 投射物 · 阳光 · 小推车      │
+├────────────────────────────────────────────────────────────┤
+│ 玩法层    world/    草坪网格 · 波次调度 · 阳光经济 · 碰撞 · 关卡 │
+├────────────────────────────────────────────────────────────┤
+│ 引擎层    core/     场景栈 · 实体基类 · 资源 · 动画 · 音频      │
+│                     事件 · 输入 · 视口 · 计时 · 文本 · 调试    │
+├────────────────────────────────────────────────────────────┤
+│ 数据层    defs/ (schema+registry+loader) · assets/data/*.json │
+└────────────────────────────────────────────────────────────┘
+```
+
+**依赖规则（硬约束）**
+
+1. 只能向下依赖，**禁止** `core/` 反向 import `entities/`、`world/`、`scenes/`。
+2. `world/` 不得 `import pygame.display`，只可用 `pygame.Rect`、`Vector2` 等纯数学类型 → 保证可测试。
+3. 跨模块通信只走三条路：`BattleWorld` 持有的数据、`EventBus` 事件、构造函数注入。
+4. 全局单例只允许 `Game`、`AssetManager`、`AudioManager`（挂在 `Game` 上传递，不做模块级 `global`）。
+
+---
+
+## 3. 目录结构与职责
+
+```
+PVZpy/
+├── main.py                  # 唯一入口：解析启动参数、构造 Game、run()
+├── requirements.txt         # 运行依赖（pygame-ce）
+├── requirements-dev.txt     # 开发依赖（pytest / ruff）
+├── README.md
+├── docs/
+│   ├── ARCHITECTURE.md      # 本文
+│   └── ROADMAP.md           # 分阶段开发计划
+├── assets/
+│   ├── images/
+│   │   ├── plants/          # 植物精灵表（横向帧）
+│   │   ├── zombies/         # 僵尸精灵表
+│   │   ├── projectiles/     # 豌豆 / 孢子 / 冰豌豆
+│   │   ├── effects/         # 爆炸 / 啃食 / 掉头 / 粒子
+│   │   ├── ui/              # 卡槽底板 / 按钮 / 阳光图标 / 进度条
+│   │   └── background/      # 前院 / 夜晚 / 泳池 / 屋顶
+│   ├── sounds/              # 音效（种植 / 射击 / 啃食 / 爆炸）
+│   ├── bgm/                 # 背景音乐
+│   ├── fonts/               # 中文字体（必须随包，避免系统缺字）
+│   └── data/
+│       ├── plants.json      # 植物数值表
+│       ├── zombies.json     # 僵尸数值表
+│       ├── projectiles.json # 投射物表
+│       └── levels/1-1.json  # 每关一个文件
+├── saves/                   # profile.json（设置 + 进度），已 gitignore
+├── tests/
+│   ├── test_lawn.py         # 网格坐标换算 / 占位
+│   ├── test_wave.py         # 波次调度与总数守恒
+│   └── test_smoke.py        # 无头跑 N 帧不崩
+└── src/
+    ├── __init__.py
+    ├── config.py            # 全局常量：分辨率 / 网格尺寸 / 图层 / 颜色 / 路径 / 默认参数
+    ├── game.py              # Game：窗口、时钟、场景栈、全局资源与事件总线持有者
+    ├── core/                # ── 引擎层：与「僵尸」无关 ──
+    │   ├── scene.py         # Scene 基类（on_enter/on_exit/handle_event/update/draw）+ SceneManager(栈式)
+    │   ├── entity.py        # Entity / AnimatedEntity / EntityGroup（可叠加渲染、按 layer+sort_key 排序）
+    │   ├── assets.py        # AssetManager：图片/字体/音效缓存、缺资源回退占位图、打包后路径解析
+    │   ├── animation.py     # Animation(帧序列+fps+loop) / Animator(状态切换 + 单次播放回调)
+    │   ├── audio.py         # AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
+    │   ├── events.py        # EventBus：subscribe/unsubscribe/publish，Event 常量枚举
+    │   ├── input.py         # InputState：鼠标/键盘快照、物理坐标→逻辑坐标、点击/拖拽语义
+    │   ├── viewport.py      # 逻辑分辨率→窗口的缩放、黑边、坐标双向换算、窗口 resize/全屏
+    │   ├── timer.py         # Timer(一次性) / Cooldown(可重置) / Ticker(周期回调)
+    │   ├── text.py          # 文本渲染 LRU 缓存（避免每帧 render）
+    │   └── debug.py         # F1 调试面板：FPS/实体数/命中框/网格/波次状态
+    ├── scenes/              # ── 场景层 ──
+    │   ├── menu_scene.py    # 主菜单：开始 / 选关 / 设置 / 退出
+    │   ├── level_select_scene.py  # 关卡地图（按进度解锁）
+    │   ├── battle_scene.py  # 战斗场景：只做「输入→指令→调 world→渲染」，不含数值规则
+    │   ├── pause_layer.py   # 暂停浮层（覆盖在战斗场景之上，不销毁战斗状态）
+    │   ├── result_scene.py  # 胜利 / 失败结算（掉落奖励、下一关）
+    │   └── settings_scene.py# 音量 / 全屏 / 显示 FPS，写入存档
+    ├── entities/            # ── 表现层：游戏对象 ──
+    │   ├── plant.py         # Plant 基类：格子归属、HP、受伤闪白、铲除、动画状态
+    │   ├── plants/          # sunflower / peashooter / wallnut / cherry_bomb / potato_mine / snow_pea / repeater ...
+    │   ├── zombie.py        # Zombie 基类：X 轴推进状态机、啃食、护甲、减速/冰冻、死亡
+    │   ├── zombies/         # basic / flag / conehead / buckethead / newspaper / pole_vaulting ...
+    │   ├── projectile.py    # Projectile 基类 + pea / snow_pea（直线飞行、穿透、命中回调）
+    │   ├── sun.py           # 阳光：天降漂移 + 花产静止、点击收集、超时消失
+    │   ├── lawnmower.py     # 小推车：触发后横扫整行
+    │   └── effect.py        # 一次性特效：爆炸、咬合火花、掉头、飘字（伤害/阳光 +25）
+    ├── world/               # ── 玩法层：规则与状态 ──
+    │   ├── battle.py        # BattleWorld：战斗状态聚合根，固定顺序推进一帧
+    │   ├── lawn.py          # Lawn：行列↔像素、cells[row][col] 占位表、合法性校验、行内实体分桶
+    │   ├── wave_manager.py  # 波次调度：拖延计时、大波旗标、进度条、剩余僵尸计数、通关判定
+    │   ├── sun_manager.py   # 阳光经济：初始阳光、天降间隔、产出、扣除与余额
+    │   ├── collision.py     # 碰撞判定：行内有序查找最近僵尸、格内植物命中、矩形粗筛
+    │   └── level.py         # 关卡加载与运行时状态（可用植物、背景、波次、特殊规则）
+    ├── ui/                  # ── 表现层：界面 ──
+    │   ├── widgets.py       # Button / Label / Panel / ProgressBar / Toggle（含 hover/press 态）
+    │   ├── seed_bank.py     # 卡槽：卡片绘制、冷却遮罩、阳光不足变灰、选中与切换
+    │   ├── hud.py           # 阳光计数、波次进度条与旗标、暂停按钮
+    │   └── cursor.py        # 手持植物预览：半透明跟随、落位格高亮、非法位置红框
+    ├── defs/                # ── 数据层 ──
+    │   ├── schema.py        # PlantDef / ZombieDef / ProjectileDef / WaveDef / LevelDef（dataclass）
+    │   ├── loader.py        # JSON → dataclass，字段校验与默认值填充，报错定位到文件+键
+    │   └── registry.py      # id → 类 的注册表：JSON 里的 "peashooter" 映射到 Peashooter 类
+    └── save/
+        └── profile.py       # 读写 profile.json：音量、全屏、已解锁关卡、最高进度、schema 迁移
+```
+
+**文件量控制**：`plants/`、`zombies/` 是唯一允许持续增文件的地方（一个角色一个文件）；其余目录文件数保持稳定，新功能优先加方法而不是加模块。
+
+---
+
+## 4. 运行时数据流
+
+### 4.1 主循环
+
+```
+Game.run()
+ └─ while running:
+      dt = clock.tick(60)/1000  (夹到 ≤1/30)
+      input.poll()              # 事件泵 + 生成 InputState（已换算为逻辑坐标）
+      scene_manager.handle_input(input)
+      scene_manager.update(dt)  # 仅栈顶（暂停浮层只覆盖渲染，不推进战斗）
+      viewport.begin()          # 得到 1280×720 逻辑画布
+      scene_manager.draw(canvas) # 栈内所有场景自底向上绘制（暂停时下层仍可见）
+      viewport.end()            # 缩放到窗口 + 黑边
+      pygame.display.flip()
+```
+
+### 4.2 战斗一帧的固定推进顺序（`BattleWorld.update`）
+
+顺序即规则，写死不可乱，避免「僵尸已死却仍啃了一口」这类竞态：
+
+1. **输入意图**：选中卡槽 / 取消选择 / 铲子模式 / 点阳光
+2. **种植结算**：格子合法 + 阳光足够 + 冷却完毕 → 扣阳光、生成植物、进冷却
+3. **波次推进**：`wave_manager.update` 到点生成僵尸（含大波提示音与旗标）
+4. **僵尸**：状态机（walk → eat → die）→ 找脚下格的植物 → 啃食扣血 → 越过左边界触发小推车 / 判负
+5. **植物**：生产（阳光）、索敌、发射投射物、自爆类检查
+6. **投射物**：位移 → 同行命中判定 → 伤害/减速 → 移除
+7. **阳光与掉落物**：漂移、超时消失、点击入账
+8. **死亡结算**：清理实体、触发事件（掉阳光、加进度、播特效）
+9. **胜负判定**：僵尸到家 → 失败；波次全清且场上无僵尸 → 胜利
+10. **UI 同步**：阳光数、冷却比例、进度条、剩余僵尸
+
+### 4.3 关键数据流（一次射击）
+
+```
+Peashooter.update → 冷却就绪 → BattleWorld.spawn(Pea)
+Pea.update       → collision.first_zombie_in_row(x) → zombie.take_damage()
+                 → EventBus.publish(ZOMBIE_HIT) → effect.flash / sfx
+zombie.hp <= 0   → publish(ZOMBIE_DIED) → WaveManager.remaining-- , 概率掉阳光
+```
+
+---
+
+## 5. 实体模型
+
+```
+Entity            pos, layer, alive, update(dt, world), draw(surface)
+ ├─ AnimatedEntity  animator, play(state), 状态→动画映射
+ │   ├─ Plant        row, col, hp, max_hp, on_planted(), on_removed()
+ │   │   └─ Sunflower / Peashooter / WallNut / CherryBomb / ...
+ │   └─ Zombie       x, row, hp, armor, speed, state, target_plant
+ │       └─ Basic / Conehead / Buckethead / ...
+ ├─ Projectile      row, x, damage, speed, on_hit()
+ ├─ Sun             value, fall_speed, lifetime, collectible
+ ├─ LawnMower        row, state(idle/triggered/gone)
+ └─ Effect          一次性动画，播完自毁
+```
+
+**为什么不用组件化**：植物与僵尸的行为差异在「状态机 + 数值」，不在「属性拼装」。用 `Plant`/`Zombie` 两个基类 + 子类覆写 `behavior()` 钩子，配合 JSON 数值，新增一个豌豆射手的近亲只需 ~30 行。
+
+**碰撞策略（性能关键，不做 O(n²) 全遍历）**
+
+| 场景 | 方案 |
+| --- | --- |
+| 某格有什么植物 | `Lawn.cells[row][col]` 字典直查，O(1) |
+| 僵尸啃谁 | 僵尸只查自己 row，按 `zombie.x` 找到脚下格 → 取该格植物 |
+| 豌豆打谁 | 每 row 维护按 x 升序的僵尸列表，`bisect` 找第一个 `x > pea.x`，O(log n) |
+| 僵尸到家 | 维护每 row 最左僵尸，避免全体扫描 |
+
+所有判定先用 `pygame.Rect` 粗筛（包围盒），仅在同格/同行时才做精细判定。
+
+---
+
+## 6. 数据驱动设计
+
+`assets/data/plants.json`（节选）：
+
+```json
+{
+  "peashooter": {
+    "name": "豌豆射手",
+    "cost": 100,
+    "cooldown": 7.5,
+    "hp": 300,
+    "class": "Peashooter",
+    "attack": { "kind": "shoot", "damage": 20, "interval": 1.4, "projectile": "pea" },
+    "art": { "sheet": "plants/peashooter.png", "frame": [80, 100], "fps": 8 }
+  }
+}
+```
+
+`assets/data/levels/1-1.json`（节选）：
+
+```json
+{
+  "id": "1-1",
+  "name": "白天 · 前院",
+  "background": "background/day_front.png",
+  "rows": 5,
+  "cols": 9,
+  "initial_sun": 50,
+  "sky_sun_interval": [4.5, 8.0],
+  "available_plants": ["sunflower", "peashooter"],
+  "waves": [
+    { "delay": 18, "zombies": [{ "type": "basic", "count": 1 }] },
+    { "delay": 25, "zombies": [{ "type": "basic", "count": 3 }] },
+    { "delay": 30, "is_huge": true, "zombies": [{ "type": "basic", "count": 8 }] }
+  ]
+}
+```
+
+**约定**：JSON 只放数值与资源路径，行为写在类里（`"class"` 字段交给 `registry.py` 反射实例化）；加载失败必须抛出「文件 + 键路径」的明确错误，不静默用默认值。
+
+---
+
+## 7. 全局约定
+
+**坐标与网格**（写入 `config.py`，全项目唯一来源）
+
+```
+逻辑画布     1280 × 720
+顶部 UI 栏   y ∈ [0, 96]        卡槽 / 阳光 / 暂停
+草坪        9 列 × 5 行，格子 104 × 112
+            原点 (168, 108)，总 936 × 560
+小推车      每行 x ≈ 96
+底部留白     y ∈ [668, 720]     进度条 / 提示
+```
+
+**图层 z-order**：`BG 0 < 地面物件 10 < 植物 20 < 投射物 30 < 僵尸 40 < 掉落物 50 < 特效 60 < 小推车 70 < 手持预览 80 < UI 90 < 调试 100`。
+同层内按 `(row, -x)` 排序，保证后排植物被前排遮挡、僵尸互相压叠自然。
+
+**命名**
+- 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（放 `config.py` 或 `events.py`）。
+- 资源 id 与文件名一致：`plants.json` 的 `"peashooter"` ↔ `assets/images/plants/peashooter.png`。
+- 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
+
+**代码风格**：全量类型注解；纯数据用 `@dataclass(slots=True)`；每帧热路径（update/draw）内禁止创建 `Surface`、禁止字符串拼接渲染、禁止 `import`。
+
+---
+
+## 8. 性能与可测试性
+
+**性能预算**：60 FPS 下，峰值约 120 僵尸 + 40 植物 + 60 投射物。
+
+- 精灵表首次加载后缓存并按需 `convert_alpha()`；缩放后的帧另行缓存，不每帧 `transform.scale`。
+- 文本用 LRU 缓存（`core/text.py`），阳光数变化才重渲染。
+- 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
+- 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
+
+**可测试性**
+
+- `Lawn`、`WaveManager`、`SunManager`、伤害结算全是纯 Python，`pytest` 直接跑，不需要窗口。
+- `tests/test_smoke.py`：`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy` 下加载 1-1 关卡空跑 600 帧，断言无异常、实体数收敛。
+- 平衡性靠脚本：无 GUI 批量跑「给定阵容 vs 给定波次」，输出平均剩余血量，避免靠手感调数值。
+
+---
+
+## 9. 风险与对策
+
+| 风险 | 影响 | 对策 |
+| --- | --- | --- |
+| Python 3.14 生态新（已实测 pygame-ce 2.5.8 可用） | 依赖装不上 | 锁定版本到 `requirements.txt`；不引入冷门 C 扩展 |
+| 缺少美术资源 | 开发阻塞 | 所有贴图走 `AssetManager`，缺失时回退「纯色矩形 + 角色首字」占位，进度不被卡住 |
+| 音频延迟/爆音 | 手感差 | `mixer.pre_init(44100, -16, 2, 512)`；BGM 与 SFX 分离通道 |
+| 帧率抖动导致穿模 | 僵尸穿过植物 | dt 上限 1/30；投射物用「本帧移动距离」做扫掠判定而非点判定 |
+| 数值膨胀难调 | 关卡不平衡 | 全部数值进 JSON；写平衡脚本批量跑 |
+| 资源体积撑大 git | 仓库臃肿 | 单文件 < 2MB，Sprite 合表；超限再引入 Git LFS |
+
+---
+
+## 10. 提交规范
+
+`<type>: <简述>`，type ∈ `feat` / `fix` / `refactor` / `docs` / `chore` / `test` / `balance`。
+每个阶段结束一次提交，提交信息带阶段号，例：`feat(P3): 种植交互与阳光经济闭环`。
