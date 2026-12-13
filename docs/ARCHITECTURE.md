@@ -120,6 +120,7 @@ PVZpy/
 │   ├── test_scene.py             # ✅ 延迟应用、生命周期钩子、事件下传、只更新栈顶、退订
 │   ├── test_debug.py             # ✅ 开关、内容行、无场景兜底、隐藏时不绘制
 │   ├── test_widgets.py           # ✅ 断行、按钮点击、容器布局、对话框模态、吐司队列
+│   ├── test_menu.py              # ✅ reanim 落位、四块石板、开场跳过、对话框互斥、缺素材降级
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -148,7 +149,7 @@ PVZpy/
     ├── scenes/                   # 🚧 menu_scene（菜单）、battle_scene（P1 雏形）；其余 ⏳
     ├── entities/                 # ⏳ 全部：plant / zombie / projectile / sun / lawnmower / effect
     ├── world/                    # ⏳ 全部：battle / lawn / wave_manager / sun_manager / collision / level
-    ├── ui/                       # 🚧 widgets（按钮/标签/面板/对话框/吐司）；seed_bank/hud/cursor ⏳
+    ├── ui/                       # 🚧 widgets（按钮/贴图按钮/标签/滑块/勾选框/面板/对话框/吐司）；seed_bank/hud/cursor ⏳
     ├── defs/                     # ⏳ schema / loader / registry
     └── save/                     # ⏳ profile
 ```
@@ -257,6 +258,10 @@ Game.run()
 
 `replace` 走「摘栈顶但不 resume 下层」的路径，避免下层经历一次多余的 `resume → pause`。
 
+`Scene.opaque` 管**遮挡**（决定往下画到哪一层），`Scene.hud` 管**顶部那条常驻压条**
+（帧率 + 构建信息）。主菜单整屏都是原版美术，压条会把画面上沿切掉一块，所以它
+`hud = False`——需要这些数字时按 F1。
+
 ### 4.4 战斗一帧的固定推进顺序（`BattleWorld.update`）⏳
 
 顺序即规则，写死不可乱，避免「僵尸已死却仍啃了一口」这类竞态：
@@ -357,6 +362,7 @@ cfg.save()                          # tmp + os.replace 原子写
 | `gameplay.speed` | float | 1.0 | 游戏速度倍率（P5 起接入） |
 | `gameplay.auto_collect_sun` | bool | false | 自动收集阳光（调试用） |
 | `i18n.language` | str | `zh_CN` | 界面语言代码，见 §8.4；切语言时由 `I18n` 回写 |
+| `player.name` | str | `""` | 主菜单木牌上的玩家名；留空取系统登录名 |
 
 `settings.json` 是**可选**文件：不存在时全部走代码默认值（`try_get_config`）。
 
@@ -655,6 +661,47 @@ game.i18n.cycle()                                 # 按目录顺序切下一门�
 `tests/test_i18n.py` 会校验三份语言包的键集合完全一致，新增 key 必须同时补齐三种语言。
 
 ---
+
+### 8.5 主菜单（`src/scenes/menu_scene.py`）
+
+主菜单不自己摆坐标——原版把整屏做成**一段 reanim**（`SelectorScreen`），
+树、房子、墓碑、四块石板、木牌、花瓶、云都在里面。所以只做两件事：取它的帧，补它没有的部分。
+
+**时间轴用法**（一屏里同时用到「单次 + 循环」两个 clip）
+
+| 帧区间 | clip | 内容 |
+| --- | --- | --- |
+| `[0, 40]` | `open`（单次） | 整块版面从下方升上来落位 |
+| `[41, 77]` | `idle`（循环） | 木牌在铁链上轻晃，首尾 y 相同，接缝不跳 |
+
+`open` 不 `hold`：播完自动移除并回调，回调里换成「静态底图 + `idle`」。
+落位后石板不再动，所以把落位那一帧合成成一张底图缓存住，
+每帧只画「底图（1 次 blit）+ 木牌那 3 层」，`draw` 耗时 0.5ms 以内。
+
+**三处要自己补的**
+
+1. **石板是动画的一部分**，但悬停要换图才好看：底图合成时按轨道名把石板剔掉，
+   改由 `ImageButton` 画（常态图 + 高亮图同尺寸），命中判定走 alpha 掩膜——
+   石板四角是透明的，纯矩形判定会让鼠标停在空白处也能点中。
+2. **三只花瓶上没有字**，原版是另外画的三张小图；这里直接写本地化文本
+   （换语言后宽度会变，所以每次 `update` 重新 `relayout`）。
+3. **木牌第二行是玩家名**，取 `settings.json` 的 `player.name`，留空则用系统登录名。
+
+**素材坑（重要）**
+
+副本里 `SelectorScreen_BG_Left/Center/Right` 是**黑底铺满**的 JPG：没有 alpha，
+直接画会把天空糊成黑块。真正带 alpha 的同一张图在 `assets/images/images/` 下，
+叫 `bg_left` / `bg_center` / `bg_right`，名字和 reanim 里的图片 ID 对不上。
+`menu_scene._IMAGE_ALIASES` 就干这件事——一张别名表，取图前先查。
+
+`_image()` 用 `assets.has()` 先问再取（而不是直接 `assets.image()`），
+缺图时返回 `None` 让 `draw_pose` 跳过这一层，菜单不会因为缺一张图就崩。
+
+**降级**：`SelectorScreen` 整个读不出来时（`ReanimError`），场景退成纯色底 +
+三只花瓶按钮照常可点，`tests/test_menu.py` 盯这条路径。
+
+**注意**：石板上的英文是**画在图里的**，不是文本，所以不随语言变。
+想换成中文得重新刻字（用墓碑正面做石纹、重排字形），属于美术工作，没放进引擎。
 
 ## 9. 实体模型 ⏳
 
