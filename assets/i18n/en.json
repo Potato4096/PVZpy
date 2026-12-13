@@ -83,6 +83,8 @@
     "manager.started": "manager '{name}' started",
     "manager.stopping": "shutting down manager '{name}'",
     "manager.shutdown_failed": "manager '{name}' failed during shutdown",
+    "events.handler_failed": "handler {handler} of event '{name}' raised",
+    "events.backlog": "{count} deferred event(s) still pending, dispatch truncated",
     "i18n.fallback": "unknown locale '{code}', using '{fallback}'",
     "i18n.ready": "i18n ready | locale={locale} | available={available}",
     "i18n.no_catalog": "locale '{code}' has no catalog in {dir}",

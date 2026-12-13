@@ -111,6 +111,7 @@ PVZpy/
 │   ├── test_timing.py            # ✅ tps/fps 解耦：0 步、补多步、封顶、插值、帧率无关
 │   ├── test_assets.py            # ✅ 资源索引、键归一化、缺失回退
 │   ├── test_i18n.py              # ✅ 语言包加载、回退链、宽松代码、切换落盘、三语键一致性
+│   ├── test_events.py            # ✅ 派发、退订、owner 批量退订、延迟队列与重入
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -131,7 +132,7 @@ PVZpy/
     │   ├── scene.py              # 🚧 Scene 基类 + SceneManager(栈式)
     │   ├── animation.py          # 🚧 ReanimPlayer（动作段叠加播放）；精灵表 Animation
     │   ├── audio.py              # 🚧 AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
-    │   ├── events.py             # 🚧 EventBus：subscribe / unsubscribe / publish
+    │   ├── events.py             # ✅ EventBus：subscribe/unsubscribe/emit/defer，owner 批量退订
     │   ├── input.py              # 🚧 InputState：鼠标/键盘快照、点击/拖拽语义
     │   ├── timer.py              # 🚧 Timer / Cooldown / Ticker
     │   ├── text.py               # 🚧 文本渲染 LRU 缓存
@@ -711,7 +712,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 71 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 85 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -723,6 +724,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_assets.py` | 目录索引、键归一化、重名折叠、缺失回退（占位图 / None / 内置字体） |
 | `test_i18n.py` | 语言包加载与显示名、回退链（缺 key → 默认 → en）、宽松代码、缺 key/坏占位符不崩、`cycle`、settings 驱动启动与切换落盘、**三份真实语言包键集合一致**、**代码里的 `tr("log.*")` 键都存在** |
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
+| `test_events.py` | 同步派发与载荷、退订幂等、owner 批量退订（`None` 不参与）、派发中退订/订阅、监听者异常不阻断、`defer`+`flush` 上限与重入链、`clear` |
 
 **无头约定**：`tests/*.py` 顶部统一
 

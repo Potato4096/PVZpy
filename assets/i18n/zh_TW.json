@@ -83,6 +83,8 @@
     "manager.started": "管理器 '{name}' 已啟動",
     "manager.stopping": "正在關閉管理器 '{name}'",
     "manager.shutdown_failed": "管理器 '{name}' 關閉時發生錯誤",
+    "events.handler_failed": "事件 '{name}' 的監聽者 {handler} 拋出例外",
+    "events.backlog": "延遲事件佇列還有 {count} 筆未派發，本次派發已截斷",
     "i18n.fallback": "未知語言 '{code}'，改用 '{fallback}'",
     "i18n.ready": "語言系統就緒 | 目前={locale} | 可用={available}",
     "i18n.no_catalog": "語言 '{code}' 在 {dir} 下沒有語言包",
