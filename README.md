@@ -33,8 +33,24 @@
 ## 环境
 
 - Python 3.14.7
-- pygame-ce 2.5.8 / colorlog
+- pygame-ce 2.5.8 / colorlog / PyOpenGL（仅 opengl 后端需要）
 - Windows（开发环境），窗口 800×600
+
+## 渲染后端
+
+`configs/settings.json` 里改一行即可切换，重启生效：
+
+```json
+{ "display": { "renderer": "software" } }
+```
+
+| 值 | 说明 |
+| --- | --- |
+| `software` | 默认，窗口表面直接绘制，零依赖 |
+| `opengl` | CPU 合成 + GL 纹理上传，需要 PyOpenGL |
+
+名字写错、PyOpenGL 缺失或驱动不支持时，会自动回退到 `software` 并记一条警告，
+不会导致游戏启动失败。绘制代码只面对 `Renderer.surface`，与后端无关。
 
 ## 启动方式
 

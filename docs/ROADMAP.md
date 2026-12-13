@@ -33,13 +33,16 @@
 - [x] `src/core/config.py`：`Config`（点号路径读写、原子保存、类型化取值）
 - [x] `src/core/config_manager.py`：`ConfigManager` 单例，遍历 `configs/*.json` 全量加载
 - [x] `configs/constants.json` + `configs/settings.json`
-- [x] `src/game.py`：`Game`（管理器启动 → 应用常量 → 建窗口 → 主循环、ESC 退出）
-- [x] `main.py`：日志初始化 → 构造 `Game` → `run()`，异常有退出码
+- [x] `src/core/render/`：`Renderer` 统一接口 + `software` / `opengl` 两后端 + 注册表与自动回退
+- [x] `settings.json` 的 `display.renderer` 用字符串选后端（为 `vulkan` 等预留）
+- [x] `src/game.py`：`Game`（管理器启动 → 应用常量 → 选后端建窗口 → 主循环）
+- [x] 主循环拆成三步：`handle_event` / `update` / `draw`
+- [x] `main.py`：日志初始化 → 打印横幅 → 构造 `Game` → `run()`，异常有退出码
 - [x] 建立 `assets/`、`configs/`、`saves/`、`logs/`、`tests/`、`docs/` 目录
-- [x] `tests/`：`Config` 读写往返 + 无头冒烟测试
+- [x] `tests/`：`Config` 读写往返 + 渲染后端 + 无头冒烟测试
 - [x] `README.md`：环境准备、启动命令、目录说明
 
-**验收**：`python main.py` 弹出 800×600 窗口，日志形如 `[2026-12-13 15:25:02][game][INFO] game ready (800x600 @ 60 fps)`，ESC 或关闭按钮退出码 0；`pytest` 全绿。
+**验收**：`python main.py` 弹出 800×600 窗口，日志形如 `[2026-12-13 15:53:25][game][INFO] game ready (800x600 @ 60 fps, renderer=software)`，ESC 或关闭按钮退出码 0；把 `display.renderer` 改成 `opengl` 后窗口照常、日志显示 GL 版本；`pytest` 全绿。
 **提交**：`chore(P0): 建立工程骨架与运行基线`
 
 ---

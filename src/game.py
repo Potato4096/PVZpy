@@ -3,10 +3,14 @@
 初始化顺序（不可颠倒）：
 
 1. ``_init_managers``  —— 按注册顺序启动各管理器，ConfigManager 在此加载全部 JSON
-2. ``_apply_constants``—— 从 ``configs/constants.json`` 取出常量写进实例属性
-3. ``_init_display``    —— 建窗口、时钟、字体、音频
+2. ``_apply_constants``—— 取 ``configs/constants.json`` 的常量 + ``settings.json`` 的偏好
+3. ``_init_display``    —— 按 ``display.renderer`` 选后端建窗口，再建时钟与字体
 
-之后 :meth:`run` 进入主循环：``tick → pump_events → update → render → flip``。
+主循环由三个明确步骤组成：``handle_event → update → draw``。
+
+渲染后端可切换（``configs/settings.json`` 的 ``display.renderer``）：
+``software`` / ``opengl``，未来可扩 ``vulkan`` 等。
+所有绘制代码只操作后端暴露的 ``Surface``，换后端不改逻辑。
 """
 
 from __future__ import annotations
@@ -22,6 +26,14 @@ from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
 from src.core.logger import get_logger
 from src.core.manager import Manager
+from src.core.render import (
+    DEFAULT_RENDERER,
+    Renderer,
+    RendererError,
+    SoftwareRenderer,
+    available_renderers,
+    create_renderer,
+)
 
 log = get_logger(__name__)
 
@@ -32,7 +44,7 @@ _TEXT_COLOR: Final = (190, 194, 198)
 
 
 class Game:
-    """游戏主体：持有管理器、窗口与主循环。"""
+    """游戏主体：持有管理器、渲染后端与主循环。"""
 
     def __init__(self, config_dir: Path | str | None = None) -> None:
         self._managers: list[Manager] = []
@@ -53,10 +65,14 @@ class Game:
         self.fullscreen: bool = False
         self.vsync: bool = False
         self.show_fps: bool = True
+        #: 配置里请求的后端名
+        self.requested_renderer: str = DEFAULT_RENDERER
+        #: 实际生效的后端名（请求失败会回退成 software）
+        self.renderer_name: str = DEFAULT_RENDERER
 
         # --- 运行期对象 ---
         self.configs: ConfigManager
-        self.screen: pygame.Surface | None = None
+        self.renderer: Renderer | None = None
         self.clock: pygame.time.Clock | None = None
         self._hud_font: pygame.font.Font | None = None
 
@@ -67,7 +83,13 @@ class Game:
         self._apply_constants()
         self._init_display()
 
-        log.info("game ready (%dx%d @ %d fps)", self.width, self.height, self.target_fps)
+        log.info(
+            "game ready (%dx%d @ %d fps, renderer=%s)",
+            self.width,
+            self.height,
+            self.target_fps,
+            self.renderer_name,
+        )
 
     # ================================================================ 初始化
     def _init_managers(self, config_dir: Path | str | None) -> None:
@@ -92,7 +114,7 @@ class Game:
         raise KeyError(f"no manager named '{name}'")
 
     def _apply_constants(self) -> None:
-        """把 constants.json 的常量落到实例属性上。"""
+        """把 constants.json 的常量、settings.json 的偏好落到实例属性上。"""
         constants = self.configs.get_config("constants")
 
         self.app_name = constants.require_str("app.name")
@@ -123,11 +145,23 @@ class Game:
         if settings is not None:
             self.show_fps = settings.get_bool("display.show_fps", self.show_fps)
             self.fullscreen = settings.get_bool("display.fullscreen", self.fullscreen)
+            self.requested_renderer = settings.get_str("display.renderer", DEFAULT_RENDERER)
 
-        log.info("constants applied: %dx%d, fps=%d, dt_max=%.4f", self.width, self.height, self.target_fps, self.dt_max)
+        log.info(
+            "constants applied: %dx%d, fps=%d, dt_max=%.4f, renderer=%s",
+            self.width,
+            self.height,
+            self.target_fps,
+            self.dt_max,
+            self.requested_renderer,
+        )
 
     def _init_display(self) -> None:
-        """建窗口。SDL 环境变量必须在 display.init 之前设置才生效。"""
+        """建窗口。SDL 环境变量必须在 display.init 之前设置才生效。
+
+        窗口创建下放给渲染后端：不同后端走不同的 ``set_mode`` 参数，
+        这里只负责挑后端、兜底，以及建时钟与字体。
+        """
         if self.centered:
             os.environ.setdefault("SDL_VIDEO_CENTERED", "1")
 
@@ -135,20 +169,9 @@ class Game:
         pygame.font.init()
         self._init_audio()
 
-        flags = 0
-        if self.resizable:
-            flags |= pygame.RESIZABLE
-        if self.fullscreen:
-            flags |= pygame.FULLSCREEN
-        size = (self.width, self.height)
+        self.renderer = self._create_renderer(self.requested_renderer)
+        self.renderer_name = self.renderer.name
 
-        try:
-            self.screen = pygame.display.set_mode(size, flags, vsync=1 if self.vsync else 0)
-        except pygame.error as exc:
-            log.warning("vsync request failed (%s), retrying without", exc)
-            self.screen = pygame.display.set_mode(size, flags)
-
-        pygame.display.set_caption(self.title)
         self.clock = pygame.time.Clock()
         self._hud_font = pygame.font.Font(None, 20)
 
@@ -158,6 +181,47 @@ class Game:
             ".".join(str(v) for v in pygame.version.SDL),
             platform.python_version(),
         )
+
+    def _create_renderer(self, name: str) -> Renderer:
+        """按名字建后端；起不来就退回软件渲染，而不是让游戏挂掉。"""
+        renderer = create_renderer(name)
+        try:
+            renderer.init(
+                self.width,
+                self.height,
+                title=self.title,
+                vsync=self.vsync,
+                resizable=self.resizable,
+                fullscreen=self.fullscreen,
+            )
+            return renderer
+        except RendererError as exc:
+            log.warning(
+                "renderer '%s' unavailable (%s), falling back to '%s'",
+                renderer.name,
+                exc,
+                DEFAULT_RENDERER,
+            )
+
+        # 失败的后端可能留下半初始化的显示状态，先彻底重置再开软件窗口
+        renderer.shutdown()
+        pygame.display.quit()
+        pygame.display.init()
+
+        fallback = SoftwareRenderer()
+        try:
+            fallback.init(
+                self.width,
+                self.height,
+                title=self.title,
+                vsync=self.vsync,
+                resizable=self.resizable,
+                fullscreen=self.fullscreen,
+            )
+        except RendererError as exc:
+            available = ", ".join(available_renderers())
+            raise SystemExit(f"cannot initialise any renderer ({available}): {exc}") from exc
+        return fallback
 
     def _init_audio(self) -> None:
         """音频失败不该阻塞游戏（无头环境/无声卡机器）。"""
@@ -171,7 +235,7 @@ class Game:
     # ================================================================ 主循环
     def run(self) -> None:
         """进入主循环，直到收到退出请求。"""
-        if self.screen is None or self.clock is None:
+        if self.renderer is None or self.clock is None:
             raise RuntimeError("display is not initialised")
         self._running = True
         log.info("main loop started")
@@ -187,21 +251,20 @@ class Game:
             log.info("main loop stopped")
 
     def step(self, dt: float) -> None:
-        """推进一帧。抽出来是为了无头测试与后续回放/录制。"""
+        """一帧 = 处理输入 → 更新逻辑 → 绘制。抽出来便于无头测试与回放。"""
         if not self._running:
             return
         dt = min(max(dt, 0.0), self.dt_max)  # 卡顿时不让逻辑一次跳太远
-        self.pump_events()
+
+        self.handle_event()
         if not self._running:
             return
-        for manager in self._managers:
-            if manager.started:
-                manager.update(dt)
         self.update(dt)
-        self.render()
-        pygame.display.flip()
+        self.draw()
 
-    def pump_events(self) -> None:
+    # ------------------------------------------------------------- 步骤 1
+    def handle_event(self) -> None:
+        """处理本帧全部输入事件。"""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 log.info("quit event received")
@@ -209,23 +272,42 @@ class Game:
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 log.info("ESC pressed")
                 self.quit()
-            # P1 起事件转交给场景栈处理
+            else:
+                self.on_event(event)
 
+    def on_event(self, event: pygame.event.Event) -> None:
+        """未处理事件的钩子。P1 起交给场景栈分发。"""
+
+    # ------------------------------------------------------------- 步骤 2
     def update(self, dt: float) -> None:
-        """逻辑更新。P1 起由场景栈接管，目前留空。"""
+        """推进游戏逻辑：管理器 → 场景（P1 接入）。"""
+        for manager in self._managers:
+            if manager.started:
+                manager.update(dt)
 
-    def render(self) -> None:
-        if self.screen is None:
+    # ------------------------------------------------------------- 步骤 3
+    def draw(self) -> None:
+        """绘制一帧，再交给后端呈现。"""
+        renderer = self.renderer
+        if renderer is None:
             return
-        self.screen.fill(self.background)
-        if self._hud_font is not None:
-            if self.show_fps and self.clock is not None:
-                text = f"{self.clock.get_fps():5.1f} FPS"
-                surface = self._hud_font.render(text, True, _TEXT_COLOR)
-                self.screen.blit(surface, (self.width - surface.get_width() - 10, 8))
-            hint = f"{self.app_name} {self.version}  |  ESC to quit"
-            surface = self._hud_font.render(hint, True, _TEXT_COLOR)
-            self.screen.blit(surface, (10, self.height - surface.get_height() - 8))
+        self.draw_scene(renderer.surface)
+        renderer.present()
+
+    def draw_scene(self, surface: pygame.Surface) -> None:
+        """唯一的通用绘制入口——换渲染后端时这段代码不变。"""
+        surface.fill(self.background)
+        if self._hud_font is None:
+            return
+
+        if self.show_fps and self.clock is not None:
+            text = f"{self.clock.get_fps():5.1f} FPS"
+            label = self._hud_font.render(text, True, _TEXT_COLOR)
+            surface.blit(label, (self.width - label.get_width() - 10, 8))
+
+        hint = f"{self.app_name} {self.version}  |  {self.renderer_name}  |  ESC to quit"
+        label = self._hud_font.render(hint, True, _TEXT_COLOR)
+        surface.blit(label, (10, self.height - label.get_height() - 8))
 
     # ================================================================ 退出
     def quit(self) -> None:
@@ -235,7 +317,7 @@ class Game:
         self._running = False
 
     def shutdown(self) -> None:
-        """逆序关闭管理器并释放 pygame。可重复调用。"""
+        """逆序关闭管理器、释放渲染后端与 pygame。可重复调用。"""
         if self._shutdown_done:
             return
         self._shutdown_done = True
@@ -245,10 +327,19 @@ class Game:
             manager.shutdown()
         self._managers.clear()
 
+        if self.renderer is not None:
+            self.renderer.shutdown()
+            self.renderer = None
+
         pygame.quit()
-        self.screen = None
         self.clock = None
         log.info("shutdown complete")
+
+    # ================================================================ 属性
+    @property
+    def screen(self) -> pygame.Surface | None:
+        """当前后端的绘制目标。所有绘制都往这里画。"""
+        return self.renderer.surface if self.renderer is not None else None
 
     @property
     def fps(self) -> float:
@@ -258,5 +349,5 @@ class Game:
     def __repr__(self) -> str:
         return (
             f"<Game {self.app_name} {self.version} {self.width}x{self.height} "
-            f"managers={[m.name for m in self._managers]}>"
+            f"renderer={self.renderer_name} managers={[m.name for m in self._managers]}>"
         )

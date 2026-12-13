@@ -11,6 +11,7 @@
 | --- | --- | --- |
 | 渲染库 | **pygame-ce 2.5.8**（`import pygame`） | Python 3.14 有 cp314 轮子；社区维护版，性能与 API 兼容 pygame 2.x |
 | 运行基线 | 固定窗口 **800×600**（PVZ 原版比例），不做缩放层 | 坐标即像素，省掉一层换算；窗口固定，UI 不会因缩放走样 |
+| 渲染后端 | 字符串选择 `software` / `opengl`，统一 `Renderer` 接口 | 一套绘制代码跑多个后端，后续加 `vulkan` 只增一个类 |
 | 帧率 | 60 FPS 上限，`dt` 秒制并夹在 `[0, 1/30]` | 上百僵尸同屏时掉帧不会导致穿模/瞬移 |
 | 实体模型 | 轻量继承层次（非 ECS） | 实体类型有限（植物/僵尸/投射物/掉落物），继承 + 组合足够，ECS 属过度设计 |
 | 配置驱动 | JSON（`configs/*.json`）→ `Config` 对象 | 调数值不改代码；一个文件对应一个 `Config`，`ConfigManager` 全量加载 |
@@ -97,6 +98,10 @@ PVZpy/
     │   ├── manager.py       # Manager 基类：startup / update / shutdown 生命周期
     │   ├── config.py        # Config：单个 json 的读取、点号路径修改、原子保存
     │   ├── config_manager.py# ConfigManager：单例，遍历 configs/*.json 全量加载
+    │   ├── render/          # 渲染后端：一套接口，多种实现
+    │   │   ├── base.py      # Renderer 抽象（init/clear/present/shutdown）+ RendererError
+    │   │   ├── software.py  # 软件渲染：窗口表面即画布
+    │   │   └── opengl.py    # OpenGL：离屏 Surface → 纹理 → 全屏四边形
     │   ├── scene.py         # Scene 基类（on_enter/on_exit/handle_event/update/draw）+ SceneManager(栈式)
     │   ├── entity.py        # Entity / AnimatedEntity / EntityGroup（可叠加渲染、按 layer+sort_key 排序）
     │   ├── assets.py        # AssetManager：图片/字体/音效缓存、缺资源回退占位图、打包后路径解析
@@ -155,11 +160,10 @@ PVZpy/
 Game.run()
  └─ while running:
       dt = clock.tick(60)/1000  (夹到 ≤1/30)
-      事件泵 → QUIT / ESC 退出；其余事件交给场景栈
-      各管理器 update(dt)
-      scene_manager.update(dt)  # 仅栈顶（暂停浮层只覆盖渲染，不推进战斗）
-      scene_manager.draw(screen) # 栈内所有场景自底向上绘制（暂停时下层仍可见）
-      pygame.display.flip()
+      Game.step(dt)
+        ├─ handle_event()   事件泵：QUIT / ESC 退出，其余交给 on_event
+        ├─ update(dt)       各管理器 update(dt)；P1 起场景栈接管
+        └─ draw()           draw_scene(renderer.surface) → renderer.present()
 ```
 
 ### 4.2 战斗一帧的固定推进顺序（`BattleWorld.update`）
@@ -188,7 +192,65 @@ zombie.hp <= 0   → publish(ZOMBIE_DIED) → WaveManager.remaining-- , 概率�
 
 ---
 
-## 5. 实体模型
+## 5. 渲染后端（可切换）
+
+`configs/settings.json` 的 `display.renderer` 用**字符串**选后端：
+
+| 值 | 后端 | 实现要点 |
+| --- | --- | --- |
+| `software` | 软件渲染（默认） | 窗口表面就是画布，绘制即呈现，零依赖 |
+| `opengl` | OpenGL | 离屏 `Surface` → GL 纹理 → 全屏四边形，需要 PyOpenGL |
+| 以后 | `vulkan` / `d3d12` … | 加一个后端子类 + 注册表一行 |
+
+> pygame 只能**创建** GL 上下文（`set_mode(..., OPENGL)`、`gl_set_attribute`），
+> **不自带 GL 函数绑定**（`pygame.opengl` 在 pygame 2 已移除），所以 GL 调用必须经 PyOpenGL。
+> 这也决定了 GL 后端是「CPU 合成 + GPU 贴图」的混合管线，而不是逐精灵 GL 调用。
+
+### 5.1 统一接口
+
+```python
+renderer.init(w, h, *, title, vsync, resizable, fullscreen, hidden)
+renderer.surface          # 统一绘制目标
+renderer.clear(color)     # 清屏
+renderer.present()        # 呈现到窗口
+renderer.shutdown()
+```
+
+游戏侧的绘制只接收一个 `Surface`，内部没有任何后端分支：
+
+```python
+def draw_scene(self, surface: pygame.Surface) -> None:
+    surface.fill(self.background)
+    surface.blit(sprite, (x, y))
+```
+
+两条路径的差别只在 `present()`：
+
+```
+software:  Surface == 窗口表面                    draw → flip
+opengl:    Surface(离屏) → 纹理 → 全屏四边形        draw → glTexSubImage2D → flip
+```
+
+### 5.2 后端的自检
+
+`opengl` 后端在初始化时做两件事，避免「窗口开了但画面是黑的」这类静默故障：
+
+1. **探测固定管线**：core profile 下 `glBegin` 会失败 → 立即抛 `RendererError`，交给 Game 回退
+2. **首帧检查**：`present()` 后查一次 `glGetError()`，有错记警告（只查一次，避免每帧停顿）
+
+### 5.3 失败处理
+
+| 情况 | 行为 |
+| --- | --- |
+| 配置写了不认识的名字（如 `vulkan`） | 警告 → 用 `software` |
+| 缺 PyOpenGL / 驱动不支持 / 无 GL 上下文 | 警告 → 重置显示 → 用 `software` |
+| 两个后端都起不来 | `SystemExit`，日志说明原因 |
+
+结论：**换渲染器永远不该让游戏起不来**。
+
+---
+
+## 6. 实体模型
 
 ```
 Entity            pos, layer, alive, update(dt, world), draw(surface)
@@ -218,7 +280,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 6. 数据驱动设计
+## 7. 数据驱动设计
 
 `configs/plants.json`（节选）：
 
@@ -260,7 +322,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 7. 全局约定
+## 8. 全局约定
 
 **坐标与网格**（`configs/constants.json` 的 `lawn` 段，全项目唯一来源）
 
@@ -288,7 +350,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 8. 性能与可测试性
+## 9. 性能与可测试性
 
 **性能预算**：60 FPS 下，峰值约 120 僵尸 + 40 植物 + 60 投射物。
 
@@ -305,7 +367,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 9. 风险与对策
+## 10. 风险与对策
 
 | 风险 | 影响 | 对策 |
 | --- | --- | --- |
@@ -318,7 +380,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ---
 
-## 10. 提交规范
+## 11. 提交规范
 
 `<type>: <简述>`，type ∈ `feat` / `fix` / `refactor` / `docs` / `chore` / `test` / `balance`。
 每个阶段结束一次提交，提交信息带阶段号，例：`feat(P3): 种植交互与阳光经济闭环`。

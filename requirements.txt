@@ -1,3 +1,4 @@
 # 运行依赖（Python 3.14.7 已验证可用）
 pygame-ce==2.5.8
 colorlog>=6.8
+PyOpenGL>=3.1.10   # 仅 opengl 渲染后端需要；缺失时自动回退软件渲染
