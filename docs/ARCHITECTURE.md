@@ -116,16 +116,7 @@ PVZpy/
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
 │   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
-│   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
-│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
-│   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
-│   ├── test_timer.py             # ✅ 到期只触发一次、冷却就绪语义、Ticker 补发与浮点容差
-│   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
-│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
-│   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
-│   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
-│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
-│   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
+│   ├── test_animation.py         # ✅ 窗口切分、多段叠加、循环/单次/回调、hold、speed
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -144,7 +135,7 @@ PVZpy/
     │   │   ├── opengl.py         #    OpenGL：离屏 Surface → 纹理 → 全屏四边形
     │   │   └── __init__.py       #    RENDERERS 注册表 + create_renderer + available_renderers
     │   ├── scene.py              # 🚧 Scene 基类 + SceneManager(栈式)
-    │   ├── animation.py          # 🚧 ReanimPlayer（动作段叠加播放）；精灵表 Animation
+    │   ├── animation.py          # ✅ ReanimPlayer：窗口叠加播放、循环/单次、播完回调
     │   ├── audio.py              # ✅ AudioManager：BGM 淡出切曲、SFX 通道池与去抖、三层音量、静音
     │   ├── events.py             # ✅ EventBus：subscribe/unsubscribe/emit/defer，owner 批量退订
     │   ├── input.py              # ✅ InputState：按键/鼠标跨帧暂存，按逻辑步消费边沿
@@ -527,7 +518,8 @@ PeaShooter_Head.png           ─┘
 1. **帧只写变化量**：缺省字段沿用上一帧，解析时逐帧接力，所以拿到的每个 `ReanimFrame` 都是完整状态。
 2. **`tracks` 顺序就是绘制顺序**：下标 0 在最底层。向日葵花瓣轨道定义在花脸之前，顺序绘制时花瓣自然被脸挡住——用真实资源比对过。
 3. **一个 reanim 串着多个动作段**：豌豆射手 `anim_idle`（4-28）只驱动身体，`anim_head_idle`（29-53）只驱动头，`anim_shooting`（54-78）只驱动头，`anim_full_idle`（79-103）才是全身。
-   用 `actions()` 取段，分别推进后**叠加**绘制；直接 `pose(i)` 只会拿到半个角色。
+   直接 `pose(i)` 只会拿到半个角色——必须按「窗口」分别推进再叠加，这件事由
+   `ReanimPlayer`（§8.3.1）负责，业务代码不再自己算帧号。
 
 **数据结构与 API**
 
@@ -539,18 +531,40 @@ PeaShooter_Head.png           ─┘
 | `ReanimAction` | `name` / `start` / `end` / `length` / `contains(i)` |
 | `PoseItem` | `track` / `image` / `x` / `y` / `sx` / `sy` / `kx` / `alpha` —— 渲染层只需要这些 |
 
+### 8.3.1 `ReanimPlayer`（`src/core/animation.py`）
+
+| 成员 | 说明 |
+| --- | --- |
+| `Window(start, end)` | 时间轴闭区间；`length` = `end - start + 1` |
+| `timeline_windows(anim)` | 按所有 `anim_*` 区间端点切分时间轴，直接给出可用的窗口列表 |
+| `ReanimPlayer(anim, clips, *, get_image, fps=None)` | `clips` 是 `{名字: [窗口, ...]}`；`get_image` 绑定贴图源 |
+| `define(name, windows)` | 运行期注册/覆盖 clip，越界自动夹取 |
+| `play(name, *, loop=None, on_end=None, restart=False, hold=False)` | 已在播且不 `restart` 时幂等；`hold` 播完停在末帧 |
+| `update(dt)` | 只吃 `dt`（逻辑步长），循环取模、单次到末帧触发一次 `on_end` |
+| `pose()` / `draw(target, origin)` | 合成所有层（后播的覆盖同名轨道），按 reanim 轨道顺序绘制 |
+| `stop(name=None)` / `active` / `playing` / `frame_of(name)` | 查询与停止 |
+
+**为什么用「窗口」而不是「轨道名」**：窗口是数据里本来就有的东西（区间端点），
+轨道名要靠命名约定去猜；PeaShooter 的 `anim_stem` 有两段、`anim_face` 跨两段，
+按名字取只会拿到错的区间。窗口写法是 `{"idle": [(4, 28), (29, 53)]}`，一眼能对上原文件。
+
+同一个 `(reanim, 帧号)` 的 `pose` 结果有缓存，多实体共享一份动画数据时不会重复遍历轨道。
+
 ```python
-from src.core.reanim import draw_pose
+from src.core.animation import ReanimPlayer, timeline_windows
 
 anim = assets.reanim("PeaShooter")
-order = {name: i for i, name in enumerate(anim.track_names)}
+print(timeline_windows(anim))          # [1,3] [4,28] [29,53] [54,78] [79,103]
 
-# 身体段 + 头部段叠加，才是完整角色
-merged = sorted(anim.pose(10) + anim.pose(40), key=lambda it: order[it.track])
-draw_pose(surface, merged, (x, y), assets.image)   # origin = 动画局部坐标 (0,0) 的屏幕位置
+# 一个 clip = 一组窗口：身体 + 头同时推进，才是完整角色
+player = ReanimPlayer(anim, {"idle": [(4, 28), (29, 53)], "shoot": [(4, 28), (54, 78)]},
+                      get_image=assets.image)
+player.play("idle")
+player.update(dt)                      # dt 用 tick_dt，动画与逻辑同频
+player.draw(surface, (x, y))           # origin = 动画局部坐标 (0,0) 的屏幕位置
 ```
 
-`draw_pose` 返回实际画出的图层数（缺图的跳过不计）。`transform_image(image, sx, sy, kx, alpha)`
+`draw` 返回实际画出的图层数（缺图的跳过不计）。`transform_image(image, sx, sy, kx, alpha)`
 按 reanim 语义变换单张图，返回 `(surface, dx, dy)`，内置 512 条缓存（同一图/尺寸/角度只算一次）。
 
 **全量验证**：146 个文件 / 2694 轨道 / 404950 帧全部解析成功，`tests/test_reanim.py` 同时校验轨道数与帧数，任何字段错位都会立刻失败。
@@ -727,7 +741,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 127 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 146 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -738,14 +752,13 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_timing.py` | 9 个用例：不足一步不推进、余量累计、掉帧补多步、超长帧封顶、1 秒切 240 帧与 12 帧都得到 30 步 |
 | `test_assets.py` | 目录索引、键归一化、重名折叠、缺失回退（占位图 / None / 内置字体） |
 | `test_i18n.py` | 语言包加载与显示名、回退链（缺 key → 默认 → en）、宽松代码、缺 key/坏占位符不崩、`cycle`、settings 驱动启动与切换落盘、**三份真实语言包键集合一致**、**代码里的 `tr("log.*")` 键都存在** |
-| `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
+| `test_events.py` | 同步派发与载荷、退订幂等、owner 批量退订（`None` 不参与）、派发中退订/订阅、监听者异常不阻断、`defer`+`flush` 上限与重入链、`clear` |
 | `test_timer.py` | `Timer` 到期只触发一次/重开/取消/零时长、`Cooldown` 初始就绪与 `progress`、`Ticker` 大步长补发与浮点容差 |
-| `test_timer.py` | `Timer` 到期只触发一次/重开/取消/零时长、`Cooldown` 初始就绪与 `progress`、`Ticker` 大步长补发与浮点容差 |
-| `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_audio.py` | 三层音量相乘与夹取、静音可恢复、同音效去抖窗口、`fade_ms` 切曲挂起与 `update` 落地、无 mixer 全 no-op |
 | `test_text.py` | 同文同参返回同一 Surface、颜色/文本变化各自缓存、`size` 与渲染结果一致、`anchor` 定位、LRU 淘汰顺序 |
-| `test_events.py` | 同步派发与载荷、退订幂等、owner 批量退订（`None` 不参与）、派发中退订/订阅、监听者异常不阻断、`defer`+`flush` 上限与重入链、`clear` |
+| `test_animation.py` | 时间轴窗口切分（PeaShooter 5 段）、越界夹取、叠加后身体与头同时存在、射击层覆盖头部但不动身体、单次播完回调/`hold` 停帧/`speed` 倍速 |
+| `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
 
 **无头约定**：`tests/*.py` 顶部统一
 
@@ -767,7 +780,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 | --- | --- | --- |
 | Python 3.14 生态新 | 依赖装不上 | 已实测 pygame-ce 2.5.8 / PyOpenGL 3.1.10 / colorlog 可用；锁定版本；不引入冷门 C 扩展。`ruff` 在 3.14 装不上，已从开发依赖注释掉 |
 | 换渲染后端引入分支 | 绘制代码分裂 | 后端只暴露 `surface` + `present`，绘制侧零分支；后端起不来一律回退 `software` |
-| reanim 动作段被误用 | 角色只剩半个 | `actions()` 暴露区间；文档与测试同时约束；`ReanimPlayer`（P1）负责叠加播放，业务侧不再直接算帧号 |
+| reanim 动作段被误用 | 角色只剩半个 | `timeline_windows()` 给出窗口；`ReanimPlayer` 负责叠加播放；`tests/test_animation.py` 断言身体与头同时出现 |
 | 逻辑掉队（卡顿/断点） | 一次补几十帧、后续持续落后 | `max_frame_time` 封顶 + `max_updates_per_frame` 限步 + 丢积压 + 告警节流 |
 | 帧率抖动导致穿模 | 僵尸穿过植物 | 逻辑走固定步长，不存在 dt 抖动；投射物仍用「本步移动距离」做扫掠判定而非点判定 |
 | 数值膨胀难调 | 关卡不平衡 | 全部数值进 JSON；P8 写平衡脚本批量跑 |

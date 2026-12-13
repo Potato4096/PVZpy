@@ -70,7 +70,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 **待做**
 
 - [ ] `core/scene.py`：`Scene` 基类（`on_enter` / `on_exit` / `handle_event` / `update` / `draw`）+ `SceneManager` 栈式管理（push / pop / replace）
-- [ ] `core/animation.py`：`ReanimPlayer` —— 多个动作段的独立帧游标、按状态切换（idle / shooting / blink）、叠加渲染、循环/单次、播完回调
+- [x] `core/animation.py`：`ReanimPlayer` —— 多个动作段的独立帧游标、按状态切换（idle / shooting / blink）、叠加渲染、循环/单次、播完回调
 - [x] `core/audio.py`：`AudioManager`（BGM 播放/淡出、SFX 通道池、音量、静音、同音效去抖）
 - [x] `core/events.py`：`EventBus` + 事件常量；订阅返回 token，场景销毁时统一退订
 - [x] `core/input.py`：`InputState`（鼠标位置、按下/抬起、滚轮、按键集合）
