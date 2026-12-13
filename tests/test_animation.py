@@ -182,6 +182,27 @@ def test_speed_scales_advance(player_factory) -> None:
     assert player.frame_of("idle") == 4
 
 
+def test_clip_speed_only_affects_that_clip(player_factory) -> None:
+    """同一份 reanim 里，两段可以跑不同的速度（主菜单：云慢、草快）。"""
+    player = player_factory(clips={"idle": IDLE, "shoot": SHOOT})
+    player.play("idle", speed=1.0)
+    player.play("shoot", speed=0.5)
+    assert player.speed_of("idle") == 1.0
+    assert player.speed_of("shoot") == 0.5
+
+    player.update(2 / player.fps)
+    assert player.frame_of("idle") == 2  # 2 帧
+    assert player.frame_of("shoot") == 1  # 半速 → 1 帧
+
+
+def test_clip_speed_defaults_to_one_and_is_reset_by_replay(player_factory) -> None:
+    player = player_factory()
+    player.play("idle", speed=0.25)
+    player.play("idle", restart=True)
+    assert player.speed_of("idle") == 1.0
+    assert player.speed_of("missing") is None
+
+
 def test_repr_is_readable(player_factory) -> None:
     player = player_factory()
     player.play("idle")

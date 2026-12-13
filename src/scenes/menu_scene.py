@@ -89,6 +89,18 @@ IDLE_CLIPS: dict[str, tuple[int, int]] = {
     "clouds": CLOUD_FRAMES,
 }
 
+#: 各组的播放倍率（乘在 reanim 声明的 20fps 之上）。
+#:
+#: 原版这三段**不是一个节奏**：对着原版录像逐帧比对，
+#: 木牌晃一圈 ≈2.5s、草叶轻抖 ≈3Hz，而云几乎是不动的（12s 里只挪几个像素，
+#: 一朵云穿过天空要二十几秒）。用同一个倍率播就全错：木头太快、
+#: 云像被快进过。所以按组分别压速度，见 ``docs/HANDOFF.md`` 的录制比对记录。
+IDLE_SPEEDS: dict[str, float] = {
+    "idle": 0.6,
+    "grass": 0.6,
+    "clouds": 0.2,
+}
+
 #: 花不参与待机：三段花的首尾位移 100px 上下（还被旋转了几十度），
 #: 循环回去会在半空中跳一下。宁可让它们静止在落位姿态里。
 FLOWER_FRAMES = ((103, 160), (161, 178), (179, 197))
@@ -415,7 +427,7 @@ class MenuScene(Scene):
             return
         self._player.stop("open")
         for name in IDLE_CLIPS:
-            self._player.play(name, loop=True)
+            self._player.play(name, loop=True, speed=IDLE_SPEEDS[name])
         self._sky, self._backdrop = self._compose_backdrop()
 
     def _compose_backdrop(self) -> tuple[pygame.Surface, pygame.Surface]:

@@ -575,16 +575,22 @@ PeaShooter_Head.png           ─┘
 | `timeline_windows(anim)` | 按所有 `anim_*` 区间端点切分时间轴，直接给出可用的窗口列表 |
 | `ReanimPlayer(anim, clips, *, get_image, fps=None)` | `clips` 是 `{名字: [窗口, ...]}`；`get_image` 绑定贴图源 |
 | `define(name, windows)` | 运行期注册/覆盖 clip，越界自动夹取 |
-| `play(name, *, loop=None, on_end=None, restart=False, hold=False)` | 已在播且不 `restart` 时幂等；`hold` 播完停在末帧 |
+| `play(name, *, loop=None, on_end=None, restart=False, hold=False, speed=1.0)` | 已在播且不 `restart` 时幂等；`hold` 播完停在末帧；`speed` 是**这一层**的倍率（乘在 `player.speed` 之上） |
 | `update(dt)` | 只吃 `dt`（逻辑步长），循环取模、单次到末帧触发一次 `on_end` |
 | `pose()` / `draw(target, origin)` | 合成所有层（后播的覆盖同名轨道），按 reanim 轨道顺序绘制 |
-| `stop(name=None)` / `active` / `playing` / `frame_of(name)` | 查询与停止 |
+| `stop(name=None)` / `active` / `playing` / `frame_of(name)` / `speed_of(name)` | 查询与停止 |
 
 **为什么用「窗口」而不是「轨道名」**：窗口是数据里本来就有的东西（区间端点），
 轨道名要靠命名约定去猜；PeaShooter 的 `anim_stem` 有两段、`anim_face` 跨两段，
 按名字取只会拿到错的区间。窗口写法是 `{"idle": [(4, 28), (29, 53)]}`，一眼能对上原文件。
 
 同一个 `(reanim, 帧号)` 的 `pose` 结果有缓存，多实体共享一份动画数据时不会重复遍历轨道。
+
+**为什么要「每层一个倍率」**：一份 reanim 里各段的节奏本来就不一样。主菜单
+`SelectorScreen` 的木牌一秒半晃一圈、草叶每秒抖五下，而云几乎不动——同一段动画
+（20fps）用同一个速度播，云就成了「被快进过」。所以速度挂在**层**上
+（`play(..., speed=...)`），`player.speed` 留作全局总倍率，两者相乘；
+主菜单的三组倍率见 `menu_scene.IDLE_SPEEDS`。
 
 ```python
 from src.core.animation import ReanimPlayer, timeline_windows

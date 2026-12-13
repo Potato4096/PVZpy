@@ -19,6 +19,7 @@ from src.scenes.menu_scene import (
     GRASS_FRAMES,
     IDLE_CLIPS,
     IDLE_FRAMES,
+    IDLE_SPEEDS,
     INTRO_FRAMES,
     SETTLED_FRAME,
     MenuScene,
@@ -278,6 +279,16 @@ def test_click_skips_intro(scene: MenuScene, game: Game) -> None:
     )
     assert consumed is True
     assert scene.intro_running is False
+
+
+def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
+    """云、草、木牌三段各按各的倍率播，不能被同一个速度拉平。"""
+    skip_intro(scene, scene.game)
+    assert scene._player is not None
+    for name in IDLE_CLIPS:
+        assert scene._player.speed_of(name) == IDLE_SPEEDS[name]
+    # 云要明显比木牌慢（原版录像是这个关系，别被顺手改回 1.0）
+    assert IDLE_SPEEDS["clouds"] < IDLE_SPEEDS["idle"]
 
 
 def test_idle_loops_sign_sway(scene: MenuScene) -> None:

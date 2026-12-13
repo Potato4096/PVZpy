@@ -87,7 +87,11 @@ def timeline_windows(anim: Reanim) -> list[Window]:
 
 @dataclass(slots=True)
 class _Layer:
-    """一个正在播放的 clip。``position`` 是 clip 内的局部帧（可以是小数）。"""
+    """一个正在播放的 clip。``position`` 是 clip 内的局部帧（可以是小数）。
+
+    ``speed`` 是**这一层自己的**倍率：同一份 reanim 里各段的「节奏」不一样
+    （主菜单的云几乎不动、草叶轻轻抖、木牌慢慢晃），一个全局速度盖不住。
+    """
 
     name: str
     windows: tuple[Window, ...]
@@ -96,6 +100,7 @@ class _Layer:
     on_end: OnEnd | None = None
     position: float = 0.0
     finished: bool = False
+    speed: float = 1.0
 
     @property
     def length(self) -> int:
@@ -168,11 +173,14 @@ class ReanimPlayer:
         on_end: OnEnd | None = None,
         restart: bool = False,
         hold: bool = False,
+        speed: float = 1.0,
     ) -> bool:
         """开始播一个 clip。已在播且 ``restart=False`` 时什么都不做。
 
         ``loop`` 省略时用 clip 的默认值（循环）。``hold=True`` 表示播完停在末帧
         而不是自动移除——死亡动画这类「停在最后一帧」的场合用它。
+        ``speed`` 是这一层自己的倍率（乘在 player 级的 :attr:`speed` 之上）：
+        主菜单的云要压到 0.2 才像原版那样「几乎不动」。
         """
         windows = self._clips.get(name)
         if windows is None:
@@ -187,6 +195,7 @@ class ReanimPlayer:
                 layer.loop = DEFAULT_LOOP if loop is None else loop
                 layer.on_end = on_end
                 layer.hold = hold
+                layer.speed = speed
                 return True
 
         self._layers.append(
@@ -196,6 +205,7 @@ class ReanimPlayer:
                 loop=DEFAULT_LOOP if loop is None else loop,
                 hold=hold,
                 on_end=on_end,
+                speed=speed,
             )
         )
         return True
@@ -222,7 +232,7 @@ class ReanimPlayer:
         for layer in list(self._layers):
             if layer.finished or layer.length <= 0:
                 continue
-            layer.position += step
+            layer.position += step * layer.speed
             if layer.loop:
                 layer.position %= layer.length
             elif layer.position >= layer.length:
@@ -281,6 +291,13 @@ class ReanimPlayer:
         for layer in self._layers:
             if layer.name == name:
                 return layer.frame
+        return None
+
+    def speed_of(self, name: str) -> float | None:
+        """这个 clip 自己的倍率（没在播返回 ``None``）。"""
+        for layer in self._layers:
+            if layer.name == name:
+                return layer.speed
         return None
 
     def clear_cache(self) -> None:
