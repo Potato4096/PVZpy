@@ -8,7 +8,7 @@ import pytest
 
 from src.core.reanim import Reanim, ReanimError, load_reanim, parse_reanim
 
-REANIM_DIR = Path("assets/images/reanim")
+REANIM_DIR = Path("assets/reanim")
 
 SAMPLE = """
 <fps>12</fps>

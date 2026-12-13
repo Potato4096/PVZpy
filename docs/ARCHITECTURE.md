@@ -87,15 +87,13 @@ PVZpy/
 │   ├── ROADMAP.md                # 分阶段开发计划
 │   └── images/reanim-demo.png    # ✅ 解析器实际渲染结果
 ├── assets/                       # ✅ 原版资源：按扩展名索引，不依赖目录结构
-│   ├── images/
-│   │   ├── reanim/               #   146 个 .reanim + 1835 张部件贴图（同一目录）
-│   │   ├── images/               #   背景 / 卡槽 / 按钮 / 铲子等整图
-│   │   ├── audio/bgm/            #   背景音乐（.ogg）→ AssetKind.MUSIC
-│   │   ├── audio/sfx/            #   音效（.ogg）→ AssetKind.SOUND
-│   │   └── fonts/pvz2.ttf        #   唯一字体
-│   ├── data/                     #   空（预留：数值表与关卡数据）
-│   ├── i18n/                     # ✅ 语言包：zh_CN.json / zh_TW.json / en.json，一个文件 = 一门语言
-│   ├── sounds/  bgm/  fonts/     #   空占位目录，实际资源都在 images/ 下
+│   ├── images/                   #   背景 / 卡槽 / 按钮 / 铲子等整图
+│   ├── reanim/                   #   146 个 .reanim + 部件贴图（同一目录，靠扩展名区分）
+│   ├── audio/bgm/                #   背景音乐（.ogg）→ AssetKind.MUSIC
+│   ├── audio/sfx/                #   音效（.ogg）→ AssetKind.SOUND
+│   ├── fonts/pvz2.ttf            #   唯一字体
+│   ├── data/levels/              #   预留：关卡数据
+│   └── i18n/                     # ✅ 语言包：zh_CN.json / zh_TW.json / en.json，一个文件 = 一门语言
 ├── configs/                      # ✅ 一个 json = 一个 Config 对象
 │   ├── constants.json            #   运行常量（窗口 / tps / 渲染 / 草坪网格）
 │   ├── settings.json             #   用户偏好（音频 / 显示），运行期可写回
@@ -539,7 +537,7 @@ PeaShooter_Head.png           ─┘
 
 ### 8.3 reanim 动画格式
 
-原版动画不是精灵表，而是 PopCap 的 reanim 关键帧格式（`assets/images/reanim/*.reanim`，纯文本 XML 片段）。
+原版动画不是精灵表，而是 PopCap 的 reanim 关键帧格式（`assets/reanim/*.reanim`，纯文本 XML 片段）。
 `src/core/reanim.py` 解析成 `Reanim → ReanimTrack → ReanimFrame`：
 
 | 字段 | 含义 |
@@ -683,14 +681,17 @@ game.i18n.cycle()                                 # 按目录顺序切下一门�
 1. **石板是动画的一部分**，但悬停要换图才好看：底图合成时按轨道名把石板剔掉，
    改由 `ImageButton` 画（常态图 + 高亮图同尺寸），命中判定走 alpha 掩膜——
    石板四角是透明的，纯矩形判定会让鼠标停在空白处也能点中。
-2. **三只花瓶上没有字**，原版是另外画的三张小图；这里直接写本地化文本
-   （换语言后宽度会变，所以每次 `update` 重新 `relayout`）。
+2. **三只花瓶上的字**在素材里是单独的三张小图（`options_button` / `help_button` /
+   `quit_button`，悬停换 `*_light`，是原版那个绿字），坐标用模板匹配从原版截图上量，
+   误差 ≤2px。**字烘焙在图里，所以不随语言变**——要跟着语言切换就得重刻，
+   和石板是同一个取舍。这三张图是细笔画，`ImageButton` 要传 `alpha_hit=False`：
+   按 alpha 掩膜判定会让鼠标停在字上却掉进笔画间的缝里点不中。
 3. **木牌第二行是玩家名**，取 `settings.json` 的 `player.name`，留空则用系统登录名。
 
 **素材坑（重要）**
 
 副本里 `SelectorScreen_BG_Left/Center/Right` 是**黑底铺满**的 JPG：没有 alpha，
-直接画会把天空糊成黑块。真正带 alpha 的同一张图在 `assets/images/images/` 下，
+直接画会把天空糊成黑块。真正带 alpha 的同一张图在 `assets/images/` 下，
 叫 `bg_left` / `bg_center` / `bg_right`，名字和 reanim 里的图片 ID 对不上。
 `menu_scene._IMAGE_ALIASES` 就干这件事——一张别名表，取图前先查。
 

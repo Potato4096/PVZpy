@@ -108,10 +108,10 @@ debug:  F1 面板 FPS/TPS/耗时/场景/实体数齐全
 - [x] 开场 `[0,40]` 单次落位 + 待机 `[41,77]` 循环（木牌轻晃），两个 clip 叠着播
 - [x] 落位后合成静态底图缓存，每帧只重画木牌那 3 层
 - [x] 四块石板：`ImageButton` 常态图 / 高亮图，alpha 掩膜命中
-- [x] 三只花瓶：「选项 / 帮助 / 退出」本地化文本 + 悬停变色
+- [x] 三只花瓶：「选项 / 帮助 / 退出」用素材原字图（悬停换绿字 `*_light`），坐标模板匹配量取
 - [x] 木牌第二行玩家名（`settings.player.name`，留空取系统登录名）
 - [x] ESC → 确认退出；小游戏 / 解谜 / 生存 → 占位说明；回车直进冒险
-- [x] 修素材坑：`SelectorScreen_BG_*` 是黑底 JPG，改用 `assets/images/images/` 下带 alpha 的 `bg_*`（别名表）
+- [x] 修素材坑：`SelectorScreen_BG_*` 是黑底 JPG，改用 `assets/images/` 下带 alpha 的 `bg_*`（别名表）
 
 ---
 

@@ -227,7 +227,9 @@ class AudioManager(Manager):
             pygame.mixer.music.load(str(path))
             pygame.mixer.music.set_volume(self._music_level())
             pygame.mixer.music.play(loops, fade_ms=fade_in_ms)
-        except pygame.error as exc:
+        except (pygame.error, OSError) as exc:
+            # OSError 也接住：素材被挪走/删掉时 mixer 抛的是 FileNotFoundError，
+            # 不是 pygame.error，漏掉就会把整个游戏带走
             log.warning(tr("log.audio.music_failed", path=path, error=exc))
             self._music_key = None
             return False

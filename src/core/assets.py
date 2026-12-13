@@ -144,7 +144,7 @@ class AssetManager(Manager):
         if ext in _IMAGE_EXT:
             return AssetKind.IMAGE
         if ext in _AUDIO_EXT:
-            # 原版把 bgm 和 sfx 都塞在 images/audio 下，只能靠路径区分
+            # bgm 和 sfx 都是 .ogg，只能靠路径里有没有 bgm 这一段区分
             is_bgm = any(part.lower() == "bgm" for part in path.parts)
             return AssetKind.MUSIC if is_bgm else AssetKind.SOUND
         if ext in _FONT_EXT:

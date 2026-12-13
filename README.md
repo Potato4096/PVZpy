@@ -38,6 +38,7 @@
 | `F2` | 循环切换语言：简体 → 繁体 → English |
 
 菜单里木牌第二行显示玩家名，取自 `configs/settings.json` 的 `player.name`（留空用系统登录名）。
+石板和花瓶上的字都是**素材图里画好的**，所以不随语言切换变——`F2` 只影响对话框文案。
 场景栈、reanim 动画、音频、事件总线、输入、计时、文本缓存与 UI 控件都已就位；
 下一步是 P2 的草坪网格与关卡加载。
 
@@ -50,7 +51,7 @@
 | `main.py` | 唯一程序入口 |
 | `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
 | `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好（数值表与 `levels/` 随 P3/P5 补上） |
-| `assets/` | 原版美术与音频（`images/reanim` 动画与部件贴图、`images/images` 背景卡片、`images/audio` 音效与 BGM、`images/fonts` 字体） |
+| `assets/` | 原版素材，`AssetManager` 按扩展名索引：`images/` 整图、`reanim/` 动画与部件贴图、`audio/{bgm,sfx}/`、`fonts/`、`data/` |
 | `assets/i18n/` | 语言包：`zh_CN.json` / `zh_TW.json` / `en.json`，一个文件 = 一门语言 |
 | `logs/` | 运行日志（`FILE_LOGGING = True` 时才生成，已 gitignore） |
 | `saves/` | 本地存档（已 gitignore） |
