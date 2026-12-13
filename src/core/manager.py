@@ -44,24 +44,29 @@ class Manager:
     # -------------------------------------------------------------- 生命周期
     def startup(self, game: Game) -> None:
         """由 Game 调用；重复调用无副作用。"""
+        # 函数内导入：I18n 继承本类，模块级导入会形成循环依赖
+        from src.core.i18n import tr
+
         if self._started:
-            log.debug("manager '%s' already started, skipped", self.name)
+            log.debug(tr("log.manager.already_started", name=self.name))
             return
         self._game = game
         self._started = True
-        log.debug("starting manager '%s'", self.name)
+        log.debug(tr("log.manager.starting", name=self.name))
         self.on_startup()
-        log.debug("manager '%s' started", self.name)
+        log.debug(tr("log.manager.started", name=self.name))
 
     def shutdown(self) -> None:
         """由 Game 逆序调用；异常不外抛，保证其余管理器仍能收尾。"""
         if not self._started:
             return
-        log.debug("shutting down manager '%s'", self.name)
+        from src.core.i18n import tr
+
+        log.debug(tr("log.manager.stopping", name=self.name))
         try:
             self.on_shutdown()
         except Exception:  # noqa: BLE001 - 收尾阶段吞掉异常，日志留痕
-            log.exception("manager '%s' failed during shutdown", self.name)
+            log.exception(tr("log.manager.shutdown_failed", name=self.name))
         finally:
             self._started = False
             self._game = None

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from src.core.config import Config, ConfigError
+from src.core.i18n import tr
 from src.core.logger import get_logger
 from src.core.manager import Manager
 
@@ -49,14 +50,14 @@ class ConfigManager(Manager):
                 # 换目录意味着换一套配置，清空避免串味（测试常用）
                 self.config_dir = Path(config_dir)
                 self._configs.clear()
-                log.debug("ConfigManager re-bound to %s", self.config_dir)
+                log.debug(tr("log.config_mgr.rebound", dir=self.config_dir))
             return
 
         super().__init__(self.name)
         self.config_dir: Path = Path(config_dir) if config_dir is not None else CONFIG_DIR
         self._configs: dict[str, Config] = {}
         self._initialised = True
-        log.debug("ConfigManager bound to %s", self.config_dir)
+        log.debug(tr("log.config_mgr.bound", dir=self.config_dir))
 
     # ------------------------------------------------------------ 生命周期
     def on_startup(self) -> None:
@@ -70,22 +71,24 @@ class ConfigManager(Manager):
         而不是带着半套默认值跑出一个诡异 bug。
         """
         if not self.config_dir.is_dir():
-            log.warning("config directory not found: %s", self.config_dir)
+            log.warning(tr("log.config_mgr.dir_missing", dir=self.config_dir))
             return {}
 
         files = sorted(p for p in self.config_dir.glob("*.json") if p.is_file())
         if not files:
-            log.warning("no config files found in %s", self.config_dir)
+            log.warning(tr("log.config_mgr.no_files", dir=self.config_dir))
             return {}
 
         for path in files:
             self.load(path.stem, path)
 
         log.info(
-            "loaded %d config(s) from %s: %s",
-            len(self._configs),
-            self.config_dir,
-            ", ".join(sorted(self._configs)),
+            tr(
+                "log.config_mgr.loaded_all",
+                count=len(self._configs),
+                dir=self.config_dir,
+                names=", ".join(sorted(self._configs)),
+            )
         )
         return dict(self._configs)
 
@@ -94,7 +97,9 @@ class ConfigManager(Manager):
         source = Path(path) if path is not None else self.config_dir / f"{name}.json"
         config = Config.from_file(name, source)
         self._configs[name] = config
-        log.debug("config '%s' loaded (%d keys) from %s", name, len(config.keys()), source)
+        log.debug(
+            tr("log.config_mgr.loaded_one", name=name, keys=len(config.keys()), path=source)
+        )
         return config
 
     def reload(self, name: str) -> Config:
@@ -147,7 +152,7 @@ class ConfigManager(Manager):
             config.save()
             saved += 1
         if saved:
-            log.info("saved %d config file(s)", saved)
+            log.info(tr("log.config_mgr.saved_many", count=saved))
         return saved
 
     # -------------------------------------------------------------- 容器协议

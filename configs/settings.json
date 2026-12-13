@@ -13,5 +13,8 @@
   "gameplay": {
     "speed": 1.0,
     "auto_collect_sun": false
+  },
+  "i18n": {
+    "language": "zh_CN"
   }
 }

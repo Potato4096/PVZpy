@@ -2,7 +2,8 @@
 
 初始化顺序（不可颠倒）：
 
-1. ``_init_managers``  —— 按注册顺序启动各管理器，ConfigManager 在此加载全部 JSON
+1. ``_init_managers``  —— 按注册顺序启动各管理器：
+   ConfigManager 加载全部 JSON → I18n 按 ``settings.json`` 选语言 → AssetManager 索引资源
 2. ``_apply_constants``—— 取 ``configs/constants.json`` 的常量 + ``settings.json`` 的偏好
 3. ``_init_display``    —— 按 ``display.renderer`` 选后端建窗口，再建字体
 
@@ -40,6 +41,7 @@ import pygame
 from src.core.assets import AssetManager
 from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
+from src.core.i18n import I18n, get_i18n, tr
 from src.core.logger import get_logger
 from src.core.manager import Manager
 from src.core.render import (
@@ -60,6 +62,12 @@ DEFAULT_TPS: Final = 30
 DEFAULT_MAX_FRAME_TIME: Final = 0.25
 DEFAULT_MAX_UPDATES: Final = 5
 _TEXT_COLOR: Final = (190, 194, 198)
+_HUD_FONT_SIZE: Final = 20
+#: HUD 用的中文字体候选，按顺序取第一个系统里有的（内置字体没有汉字字形）
+_CJK_FONTS: Final = (
+    "microsoftyahei,msyh,simhei,dengxian,"
+    "notosanscjksc,notosanscjk,pingfangsc,wenquanyimicrohei,arialunicodems"
+)
 
 
 class _RateMeter:
@@ -142,24 +150,27 @@ class Game:
 
         # --- 运行期对象 ---
         self.configs: ConfigManager
+        self.i18n: I18n
         self.assets: AssetManager
         self.renderer: Renderer | None = None
         self._hud_font: pygame.font.Font | None = None
 
-        log.info("booting %s", self.app_name)
-        log.debug("working directory: %s", Path.cwd())
+        log.info(tr("log.game.booting", app=self.app_name))
+        log.debug(tr("log.game.working_dir", path=Path.cwd()))
 
         self._init_managers(config_dir)
         self._apply_constants()
         self._init_display()
 
         log.info(
-            "game ready (%dx%d | tps=%d @ %.4fs | fps unlimited | renderer=%s)",
-            self.width,
-            self.height,
-            self.tps,
-            self.tick_dt,
-            self.renderer_name,
+            tr(
+                "log.game.ready",
+                width=self.width,
+                height=self.height,
+                tps=self.tps,
+                dt=self.tick_dt,
+                renderer=self.renderer_name,
+            )
         )
 
     # ================================================================ 初始化
@@ -168,11 +179,15 @@ class Game:
         self.configs = ConfigManager(config_dir)
         self._register_manager(self.configs)
 
+        # 日志从这里起就要说对语言，所以 I18n 排在 ConfigManager 之后立刻启动
+        self.i18n = get_i18n()
+        self._register_manager(self.i18n)
+
         # 资源索引在 ConfigManager 之后启动：后续要读 constants.json 决定资源根目录
         self.assets = AssetManager()
         self._register_manager(self.assets)
 
-        log.info("starting %d manager(s)", len(self._managers))
+        log.info(tr("log.game.starting_managers", count=len(self._managers)))
         for manager in self._managers:
             manager.startup(self)
 
@@ -180,7 +195,7 @@ class Game:
         if any(m.name == manager.name for m in self._managers):
             raise RuntimeError(f"manager '{manager.name}' is already registered")
         self._managers.append(manager)
-        log.debug("manager '%s' registered", manager.name)
+        log.debug(tr("log.game.manager_registered", name=manager.name))
 
     def _apply_constants(self) -> None:
         """把 constants.json 的常量、settings.json 的偏好落到实例属性上。"""
@@ -189,6 +204,8 @@ class Game:
         self.app_name = constants.require_str("app.name")
         self.title = constants.require_str("app.title")
         self.version = constants.get_str("app.version", self.version)
+        # 窗口标题跟着语言走；语言包没写 app.title 就退回 constants 里的
+        self.title = self.i18n.t("app.title", default=self.title)
 
         width = constants.require_int("window.width")
         height = constants.require_int("window.height")
@@ -234,15 +251,16 @@ class Game:
             self.requested_renderer = settings.get_str("display.renderer", DEFAULT_RENDERER)
 
         log.info(
-            "constants applied: %dx%d | tps=%d (dt=%.4fs) | max_frame_time=%.3fs "
-            "| max_updates=%d | renderer=%s",
-            self.width,
-            self.height,
-            self.tps,
-            self.tick_dt,
-            self.max_frame_time,
-            self.max_updates_per_frame,
-            self.requested_renderer,
+            tr(
+                "log.game.constants_applied",
+                width=self.width,
+                height=self.height,
+                tps=self.tps,
+                dt=self.tick_dt,
+                mft=self.max_frame_time,
+                mu=self.max_updates_per_frame,
+                renderer=self.requested_renderer,
+            )
         )
 
     def _init_display(self) -> None:
@@ -261,21 +279,33 @@ class Game:
         try:
             pygame.mixer.pre_init(44100, -16, 2, 512)
             pygame.mixer.init()
-            log.debug("mixer ready: %s", pygame.mixer.get_init())
+            log.debug(tr("log.game.mixer_ready", info=pygame.mixer.get_init()))
         except pygame.error as exc:
-            log.warning("audio disabled: %s", exc)
+            log.warning(tr("log.game.audio_disabled", error=exc))
 
         self.renderer = self._create_renderer(self.requested_renderer)
         self.renderer_name = self.renderer.name
 
-        self._hud_font = pygame.font.Font(None, 20)
+        self._init_hud_font()
 
         log.info(
-            "display ready | pygame %s | SDL %s | python %s",
-            pygame.version.ver,
-            ".".join(str(v) for v in pygame.version.SDL),
-            platform.python_version(),
+            tr(
+                "log.game.display_ready",
+                pygame=pygame.version.ver,
+                sdl=".".join(str(v) for v in pygame.version.SDL),
+                python=platform.python_version(),
+            )
         )
+
+    def _init_hud_font(self) -> None:
+        """按当前语言挑 HUD 字体：内置字体只有拉丁字形，中日韩文会变成方块。"""
+        if not self.i18n.locale.lower().startswith(("zh", "ja", "ko")):
+            self._hud_font = pygame.font.Font(None, _HUD_FONT_SIZE)
+            return
+        path = pygame.font.match_font(_CJK_FONTS)
+        if path is None:
+            log.warning(tr("log.game.no_cjk_font"))
+        self._hud_font = pygame.font.Font(path, _HUD_FONT_SIZE)
 
     def _create_renderer(self, name: str) -> Renderer:
         """按名字建后端；起不来就退回软件渲染，而不是让游戏挂掉。"""
@@ -292,10 +322,12 @@ class Game:
             return renderer
         except RendererError as exc:
             log.warning(
-                "renderer '%s' unavailable (%s), falling back to '%s'",
-                renderer.name,
-                exc,
-                DEFAULT_RENDERER,
+                tr(
+                    "log.game.renderer_fallback",
+                    name=renderer.name,
+                    error=exc,
+                    fallback=DEFAULT_RENDERER,
+                )
             )
 
         # 失败的后端可能留下半初始化的显示状态，先彻底重置再开软件窗口
@@ -315,7 +347,9 @@ class Game:
             )
         except RendererError as exc:
             available = ", ".join(available_renderers())
-            raise SystemExit(f"cannot initialise any renderer ({available}): {exc}") from exc
+            raise SystemExit(
+                tr("log.game.no_renderer", available=available, error=exc)
+            ) from exc
         return fallback
 
     # ================================================================ 主循环
@@ -325,7 +359,7 @@ class Game:
             raise RuntimeError("display is not initialised")
         self._running = True
         self.reset_clock()
-        log.info("main loop started")
+        log.info(tr("log.game.loop_started"))
         try:
             while self._running:
                 now = time.perf_counter()
@@ -340,19 +374,21 @@ class Game:
                 self.update(frame_dt)  # 步骤 2：按固定步长补逻辑（0 步或多步）
                 self.draw()  # 步骤 3：画一帧并呈现
         except Exception:
-            log.exception("unhandled exception in main loop")
+            log.exception(tr("log.game.loop_error"))
             raise
         finally:
             self._running = False
             elapsed = max(time.perf_counter() - self._start_time, 1e-6)
-            log.info("main loop stopped")
+            log.info(tr("log.game.loop_stopped"))
             log.info(
-                "ran %d frames / %d ticks in %.2fs (%.1f fps avg, %.1f tps avg)",
-                self.frame_count,
-                self.tick_count,
-                elapsed,
-                self.frame_count / elapsed,
-                self.tick_count / elapsed,
+                tr(
+                    "log.game.loop_stats",
+                    frames=self.frame_count,
+                    ticks=self.tick_count,
+                    seconds=elapsed,
+                    fps=self.frame_count / elapsed,
+                    tps=self.tick_count / elapsed,
+                )
             )
 
     def reset_clock(self) -> None:
@@ -368,11 +404,17 @@ class Game:
         """处理本帧全部输入事件；未处理的事件直接丢弃，P1 起交给场景栈。"""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                log.info("quit event received")
+                log.info(tr("log.game.quit_event"))
                 self.quit()
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                log.info("ESC pressed")
+                log.info(tr("log.game.escape"))
                 self.quit()
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
+                # 临时语言切换入口（P7 交给设置界面）：切完写回 settings.json
+                self.i18n.cycle()
+                self.title = self.i18n.t("app.title", default=self.title)
+                pygame.display.set_caption(self.title)
+                self._init_hud_font()
 
     # ------------------------------------------------------------- 步骤 2
     def update(self, frame_dt: float) -> None:
@@ -400,10 +442,11 @@ class Game:
                 if not self._lag_warned:
                     self._lag_warned = True
                     log.warning(
-                        "logic fell behind: capped at %d tick(s) in one frame "
-                        "(%.1f ms), dropping backlog",
-                        ticks,
-                        frame_dt * 1000.0,
+                        tr(
+                            "log.game.lag",
+                            ticks=ticks,
+                            ms=frame_dt * 1000.0,
+                        )
                     )
                 break
         else:
@@ -438,7 +481,10 @@ class Game:
                 label = self._hud_font.render(text, True, _TEXT_COLOR)
                 surface.blit(label, (self.width - label.get_width() - 10, 8))
 
-            hint = f"{self.app_name} {self.version}  |  {self.renderer_name}  |  ESC to quit"
+            hint = (
+                f"{self.app_name} {self.version}  |  {self.renderer_name}"
+                f"  |  {self.i18n.label}  |  {self.i18n.t('hud.quit_hint')}"
+            )
             label = self._hud_font.render(hint, True, _TEXT_COLOR)
             surface.blit(label, (10, self.height - label.get_height() - 8))
 
@@ -448,7 +494,7 @@ class Game:
     def quit(self) -> None:
         """请求退出；真正收尾在 :meth:`shutdown`。"""
         if self._running:
-            log.info("shutdown requested")
+            log.info(tr("log.game.shutdown_requested"))
         self._running = False
 
     def shutdown(self) -> None:
@@ -467,7 +513,7 @@ class Game:
             self.renderer = None
 
         pygame.quit()
-        log.info("shutdown complete")
+        log.info(tr("log.game.shutdown_done"))
 
     # ================================================================ 属性
     @property
@@ -488,6 +534,6 @@ class Game:
     def __repr__(self) -> str:
         return (
             f"<Game {self.app_name} {self.version} {self.width}x{self.height} "
-            f"tps={self.tps} renderer={self.renderer_name} "
+            f"tps={self.tps} renderer={self.renderer_name} locale={self.i18n.locale} "
             f"managers={[m.name for m in self._managers]}>"
         )

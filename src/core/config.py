@@ -12,6 +12,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 
 log = get_logger(__name__)
@@ -210,7 +211,7 @@ class Config:
         """从磁盘重新读取，丢弃内存中的改动。"""
         self._data = _read_json(self.path)
         self._dirty = False
-        log.debug("config '%s' reloaded from %s", self.name, self.path)
+        log.debug(tr("log.config.reloaded", name=self.name, path=self.path))
         return self
 
     def save(self, path: Path | str | None = None) -> bool:
@@ -226,7 +227,7 @@ class Config:
         except OSError as exc:
             raise ConfigError(f"[{self.name}] failed to save {target}: {exc}") from exc
         self._dirty = False
-        log.debug("config '%s' saved to %s", self.name, target)
+        log.debug(tr("log.config.saved", name=self.name, path=target))
         return True
 
 

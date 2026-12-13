@@ -29,6 +29,7 @@
 | `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
 | `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好（数值表与 `levels/` 随 P3/P5 补上） |
 | `assets/` | 原版美术与音频（`images/reanim` 动画与部件贴图、`images/images` 背景卡片、`images/audio` 音效与 BGM、`images/fonts` 字体） |
+| `assets/i18n/` | 语言包：`zh_CN.json` / `zh_TW.json` / `en.json`，一个文件 = 一门语言 |
 | `logs/` | 运行日志（`FILE_LOGGING = True` 时才生成，已 gitignore） |
 | `saves/` | 本地存档（已 gitignore） |
 | `tests/` | 单元测试与无头冒烟测试 |
@@ -106,6 +107,33 @@ draw_pose(surface, pose, origin, game.assets.image)   # 直接画到 surface
 
 注意一个 reanim 里串着多个动作段，`anim_idle` 只管身体、`anim_head_idle` 只管头，
 要**叠加**播放；单取一帧往往只有半个角色。详见架构文档 §8.3。
+
+## 多语言（i18n）
+
+一套语言 = `assets/i18n/<code>.json` 一个文件，加语言只需丢一个 json，代码不用改。
+当前有简体中文（`zh_CN`，默认）、繁體中文（`zh_TW`）、English（`en`，回退语言）。
+
+在 `configs/settings.json` 里切换，重启生效：
+
+```json
+{ "i18n": { "language": "zh_TW" } }
+```
+
+代码里取值（点号路径，支持 `str.format` 占位符）：
+
+```python
+game.i18n.t("hud.quit_hint")                     # 'ESC 退出'
+game.i18n.t("battle.wave", current=2, total=5)   # '第 2 / 5 波'
+game.i18n.set_locale("en", save=True)            # 运行期切换，并写回 settings.json
+game.i18n.cycle()                                # 按顺序切下一门语言
+```
+
+缺 key 会按「当前语言 → `zh_CN` → `en` → key 本身」逐级回退，不会崩，也不会静默：
+漏翻译会在日志里留一条 `missing translation` 警告。游戏内按 **F2** 可临时循环切换语言
+（P7 会做成设置界面）。
+
+日志文本也跟随语言：`log.info(tr("log.game.ready", ...))`。语言表就绪前（进程刚起、`settings.json` 还没读）
+那几行固定英文，`I18n` 启动后就是配置里的语言。详见架构文档 §6 与 §8.4。
 
 ## 启动方式
 

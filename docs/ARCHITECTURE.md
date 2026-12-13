@@ -94,6 +94,7 @@ PVZpy/
 │   │   ├── audio/sfx/            #   音效（.ogg）→ AssetKind.SOUND
 │   │   └── fonts/pvz2.ttf        #   唯一字体
 │   ├── data/                     #   空（预留：数值表与关卡数据）
+│   ├── i18n/                     # ✅ 语言包：zh_CN.json / zh_TW.json / en.json，一个文件 = 一门语言
 │   ├── sounds/  bgm/  fonts/     #   空占位目录，实际资源都在 images/ 下
 ├── configs/                      # ✅ 一个 json = 一个 Config 对象
 │   ├── constants.json            #   运行常量（窗口 / tps / 渲染 / 草坪网格）
@@ -109,6 +110,7 @@ PVZpy/
 │   ├── test_render.py            # ✅ 注册表、接口一致性、软件渲染、真实 GL 往返、回退
 │   ├── test_timing.py            # ✅ tps/fps 解耦：0 步、补多步、封顶、插值、帧率无关
 │   ├── test_assets.py            # ✅ 资源索引、键归一化、缺失回退
+│   ├── test_i18n.py              # ✅ 语言包加载、回退链、宽松代码、切换落盘、三语键一致性
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -118,6 +120,7 @@ PVZpy/
     │   ├── manager.py            # ✅ Manager 基类：startup / on_startup / update / on_shutdown / shutdown
     │   ├── config.py             # ✅ Config：点号路径读写、类型化取值、原子保存
     │   ├── config_manager.py     # ✅ ConfigManager：单例，遍历 configs/*.json 全量加载
+    │   ├── i18n.py               # ✅ I18n：assets/i18n/*.json 语言表，点号取值 + 回退链 + 运行期切换
     │   ├── assets.py             # ✅ AssetManager：递归索引 assets/，按类型懒加载缓存 + 缺失回退
     │   ├── reanim.py             # ✅ reanim 解析器 + 动作段 + 变换/批量绘制
     │   ├── render/               # ✅ 渲染后端：一套接口，多种实现
@@ -154,15 +157,17 @@ main()
  ├─ setup_logging()            日志必须先于一切，否则后面的日志全丢
  ├─ 打印 BANNER（5 行 ASCII，log.info）
  └─ Game.__init__
-     ├─ _init_managers()       ConfigManager → AssetManager，逐个 startup(game)
+     ├─ _init_managers()       ConfigManager → I18n → AssetManager，逐个 startup(game)
      │   ├─ ConfigManager.on_startup() → load_all()  读 configs/*.json
+     │   ├─ I18n.on_startup()          → 按 settings.json 的 i18n.language 载入语言表
      │   └─ AssetManager.on_startup() → scan()       递归索引 assets/
-     ├─ _apply_constants()     取 constants.json 常量 + settings.json 偏好
+     ├─ _apply_constants()     取 constants.json 常量 + settings.json 偏好（窗口标题取当前语言）
      └─ _init_display()        display.init → 可选 mixer.init → 建后端窗口 → 建 HUD 字体
 Game.run()
 ```
 
 `AssetManager` 排在 `ConfigManager` 之后的原因：后续要读 `constants.json` 决定资源根目录。
+`I18n` 排在两者之间：它要读 `settings.json` 选语言，而 `_apply_constants` 又要用它翻译窗口标题。
 
 ### 4.2 Manager 基类（`src/core/manager.py`）
 
@@ -283,7 +288,7 @@ cfg.save()                          # tmp + os.replace 原子写
 | 键 | 类型 | 当前值 | 用途 |
 | --- | --- | --- | --- |
 | `app.name` | str | `PVZpy` | 应用名（HUD 左下角） |
-| `app.title` | str | `PVZpy · 植物大战僵尸重制版` | 窗口标题 |
+| `app.title` | str | `PVZpy · 植物大战僵尸重制版` | 窗口标题（语言包的 `app.title` 优先，见 §8.4） |
 | `app.version` | str | `0.1.0` | 版本号 |
 | `window.width` / `window.height` | int | 800 / 600 | 窗口尺寸，必须 > 0 |
 | `window.resizable` | bool | false | 可缩放窗口 |
@@ -312,6 +317,7 @@ cfg.save()                          # tmp + os.replace 原子写
 | `display.renderer` | str | `software` | 后端名，见 §7 |
 | `gameplay.speed` | float | 1.0 | 游戏速度倍率（P5 起接入） |
 | `gameplay.auto_collect_sun` | bool | false | 自动收集阳光（调试用） |
+| `i18n.language` | str | `zh_CN` | 界面语言代码，见 §8.4；切语言时由 `I18n` 回写 |
 
 `settings.json` 是**可选**文件：不存在时全部走代码默认值（`try_get_config`）。
 
@@ -336,6 +342,28 @@ FILE_LOGGING = False               # True 则额外写 logs/YYYY-MM-DD_HH-MM-SS.
 | 重复调用 | 只有第一次生效，方便测试里反复构造 `Game` |
 
 `PyOpenGL` 的 debug logger 会被调高到 WARNING，静音它那条「No numpy module present」噪音（只影响加速路径）。
+
+**日志文本也走 i18n**
+
+```python
+from src.core.i18n import tr
+
+log.info(tr("log.game.ready", width=w, height=h, tps=tps, dt=dt, renderer=name))
+```
+
+| 阶段 | 语言 |
+| --- | --- |
+| 语言表就绪前（`main` 的启动几行、ConfigManager 加载配置） | **固定英文**，`main.py` 里直接写字面量 |
+| `I18n.on_startup` 之后 | `tr()` 跟随 `settings.json` 的 `i18n.language` |
+
+不做「启动时先读一遍 settings.json 猜语言」这种探测：多一条读盘路径，只为了翻译三四行日志，不划算。
+
+四条约束：
+
+1. 占位符用 `{}` 而不是 `%s`——先翻译再拼装，`log.info(tr(...))` 只传一个成品字符串。
+2. i18n 自己的两条告警（`missing translation` / `bad format`）**必须留在英文**，否则会自己翻自己。
+3. 异常消息（`ConfigError` / `RendererError` / `ReanimError`）保持英文：面向开发者、被测试断言、要进 traceback。
+4. 所有 `log.*` 键也放在语言包的 `log` 段里，三份语言包键集合必须一致（`tests/test_i18n.py` 强制）。
 
 ---
 
@@ -508,6 +536,59 @@ draw_pose(surface, merged, (x, y), assets.image)   # origin = 动画局部坐标
 
 **全量验证**：146 个文件 / 2694 轨道 / 404950 帧全部解析成功，`tests/test_reanim.py` 同时校验轨道数与帧数，任何字段错位都会立刻失败。
 
+### 8.4 多语言文本（`src/core/i18n.py`）
+
+**一套语言 = `assets/i18n/<code>.json` 一个文件，文件名就是语言代码**。加一门语言只需丢一个 json，
+代码零改动——所以语言包不放 `configs/`（那里一个文件对应一个 `Config` 对象，与语言表语义不同）。
+
+当前三份：`zh_CN`（默认）、`zh_TW`、`en`（回退语言）。
+
+```json
+{
+  "_meta": { "code": "zh_CN", "name": "简体中文" },
+  "hud": { "quit_hint": "ESC 退出" },
+  "battle": { "wave": "第 {current} / {total} 波" }
+}
+```
+
+```python
+game.i18n.t("hud.quit_hint")                      # 'ESC 退出'
+game.i18n.t("battle.wave", current=2, total=5)    # '第 2 / 5 波'
+game.i18n.label                                   # '简体中文'（HUD / 设置界面用显示名）
+game.i18n.languages()                             # [('en','English'), ('zh_CN','简体中文'), ('zh_TW','繁體中文')]
+game.i18n.set_locale("zh_TW", save=True)          # 立即生效并写回 settings.json
+game.i18n.cycle()                                 # 按目录顺序切下一门（F2 用的就是它）
+```
+
+**取值与回退**
+
+嵌套字典在加载时压平成 `{"a.b.c": 值}`，取值是一次字典命中（每帧调用也不怕）。
+找不到就按这条链兜底，不让 UI 崩、也不让漏翻译静默通过：
+
+```
+当前语言 → 默认语言(zh_CN) → 回退语言(en) → 调用处 default → key 本身（并记一条 warning，只报一次）
+```
+
+| 情形 | 行为 |
+| --- | --- |
+| 缺 key | 逐级回退；最坏返回 key 本身 + `missing translation 'x'` 警告（`_missing` 去重，不刷屏） |
+| 缺占位符参数 / 参数名写错 | `str.format` 失败 → 返回未格式化的原文 + `bad format` 警告 |
+| 没传参数 | 不做格式化，原样返回（占位符留着，一眼看出漏传） |
+| 语言包 JSON 写错 | 该语言整门不可用（`_failed` 记住，不再重试），游戏照常启动 |
+| 代码写法不标准 | `zh-CN` / `zh_cn` / `ZHCN` 都落到 `zh_CN`；只写 `zh` 取第一个 `zh_*` |
+
+**切换与持久化**
+
+- 启动：`I18n.on_startup` 读 `settings.json` 的 `i18n.language`；代码不认识就退回默认语言并告警。
+- 运行期：`set_locale(code, save=True)` 改当前语言 + 写回 `settings.json`（没有该文件就只生效本次运行）。
+- HUD 每帧从 `i18n` 现取文本，窗口标题在切换时同步 `set_caption`，因此**不需要「语言变更事件」**。
+- `F2` 是临时的切换入口（P7 交给设置界面），会顺带落盘。
+- 语言表就绪前（`settings.json` 还没被 ConfigManager 读进来）`tr()` 定格在英文，日志因此是「前面英文、后面跟随配置」。
+
+**约定**：玩家可见文本一律走 `game.i18n.t(...)`，源码里不写死中文。
+**日志同样走 i18n**（`log.info(tr("log.game.ready", ...))`），只是语言表就绪前那几行固定英文，详见 §6。
+`tests/test_i18n.py` 会校验三份语言包的键集合完全一致，新增 key 必须同时补齐三种语言。
+
 ---
 
 ## 9. 实体模型 ⏳
@@ -609,6 +690,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（可调数值放 `configs/*.json`，Python 里只留编译期常量）。
 - 资源名宽松匹配（见 §8.2），不强制文件名与代码 id 一致。
 - 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
+- **玩家可见文本一律 `game.i18n.t("a.b")`（§8.4），源码里不写死中文；日志用 `tr("log.x.y")`（§6）。**
 
 **代码风格**
 - 全量类型注解；纯数据用 `@dataclass(frozen=True, slots=True)`。
@@ -626,7 +708,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 57 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 71 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -636,6 +718,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_render.py` | 注册表、两后端接口一致性、软件渲染往返、真实 GL 隐藏窗口往返（无 GL 自动 skip）、回退路径 |
 | `test_timing.py` | 9 个用例：不足一步不推进、余量累计、掉帧补多步、超长帧封顶、1 秒切 240 帧与 12 帧都得到 30 步 |
 | `test_assets.py` | 目录索引、键归一化、重名折叠、缺失回退（占位图 / None / 内置字体） |
+| `test_i18n.py` | 语言包加载与显示名、回退链（缺 key → 默认 → en）、宽松代码、缺 key/坏占位符不崩、`cycle`、settings 驱动启动与切换落盘、**三份真实语言包键集合一致**、**代码里的 `tr("log.*")` 键都存在** |
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
 
 **无头约定**：`tests/*.py` 顶部统一

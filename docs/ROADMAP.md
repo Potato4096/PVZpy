@@ -65,6 +65,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 - [x] `core/assets.py`：递归索引 `assets/`，按扩展名分 image/sound/music/font/reanim/data；懒加载 + 缓存；缺图给占位图、缺音效给 `None`、缺字体回退内置
 - [x] `core/reanim.py`：reanim 解析器（关键帧继承、图片索引、动作段、变换与批量绘制），146 个动画全量验证（2694 轨道 / 404950 帧）
 - [x] 名字归一化：`IMAGE_REANIM_PEASHOOTER_HEAD` ↔ `PeaShooter_Head.png`，无需映射表
+- [x] `core/i18n.py`：`assets/i18n/*.json` 语言表（简中 / 繁中 / English），点号取值 + 回退链 + 运行期切换并写回 `settings.json`；日志文本同样走 `tr()`
 
 **待做**
 

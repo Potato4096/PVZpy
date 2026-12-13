@@ -17,6 +17,7 @@ from typing import Any
 
 import pygame
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 from src.core.render.base import Renderer, RendererError
 
@@ -59,7 +60,7 @@ class OpenGLRenderer(Renderer):
             pygame.display.gl_set_attribute(pygame.GL_DOUBLEBUFFER, 1)
             pygame.display.set_mode(size, flags, vsync=1 if self.vsync else 0)
         except pygame.error as exc:
-            log.debug("OpenGL window with vsync failed (%s), retrying without", exc)
+            log.debug(tr("log.render.gl_vsync_retry", error=exc))
             try:
                 pygame.display.set_mode(size, flags)
             except pygame.error as retry_exc:
@@ -77,10 +78,12 @@ class OpenGLRenderer(Renderer):
             "glsl": self._gl_string(GL.GL_SHADING_LANGUAGE_VERSION),
         }
         log.info(
-            "OpenGL %s | renderer=%s | vendor=%s",
-            self.info["version"],
-            self.info["renderer"],
-            self.info["vendor"],
+            tr(
+                "log.render.gl_info",
+                version=self.info["version"],
+                renderer=self.info["renderer"],
+                vendor=self.info["vendor"],
+            )
         )
 
         self._setup_state()
@@ -178,7 +181,7 @@ class OpenGLRenderer(Renderer):
             self._first_present_checked = True
             error = GL.glGetError()
             if error != GL.GL_NO_ERROR:
-                log.warning("OpenGL reported error %s on first present", error)
+                log.warning(tr("log.render.gl_error", error=error))
 
     def shutdown(self) -> None:
         GL = self._gl
@@ -186,7 +189,7 @@ class OpenGLRenderer(Renderer):
             try:
                 GL.glDeleteTextures([self._texture])
             except Exception:  # noqa: BLE001 - 上下文可能已销毁
-                log.debug("failed to delete GL texture", exc_info=True)
+                log.debug(tr("log.render.gl_delete_failed"), exc_info=True)
         self._texture = 0
         self._gl = None
         super().shutdown()

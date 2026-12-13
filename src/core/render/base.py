@@ -23,6 +23,7 @@ from typing import ClassVar
 
 import pygame
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 
 log = get_logger(__name__)
@@ -85,7 +86,9 @@ class Renderer(ABC):
 
         self._init_window(title=title, resizable=resizable, fullscreen=fullscreen, hidden=hidden)
         self._ready = True
-        log.info("renderer '%s' ready (%dx%d, vsync=%s)", self.name, width, height, vsync)
+        log.info(
+            tr("log.render.ready", name=self.name, width=width, height=height, vsync=vsync)
+        )
 
     @abstractmethod
     def _init_window(self, *, title: str, resizable: bool, fullscreen: bool, hidden: bool) -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pygame
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 from src.core.render.base import Renderer, RendererError
 
@@ -35,7 +36,7 @@ class SoftwareRenderer(Renderer):
                 surface = pygame.display.set_mode(size, flags, vsync=1)
             except pygame.error as exc:
                 # 部分驱动/远程桌面不支持 vsync，退化为不锁帧
-                log.debug("vsync request failed, retrying without: %s", exc)
+                log.debug(tr("log.render.vsync_retry", error=exc))
 
         if surface is None:
             try:
@@ -46,7 +47,9 @@ class SoftwareRenderer(Renderer):
         pygame.display.set_caption(title)
         # 窗口表面本身就是绘制目标，绘制即呈现，没有额外拷贝
         self._surface = surface
-        log.debug("software surface: %s, %d bpp", surface.get_size(), surface.get_bitsize())
+        log.debug(
+            tr("log.render.sw_surface", size=surface.get_size(), bpp=surface.get_bitsize())
+        )
 
     def clear(self, color: tuple[int, int, int] | pygame.Color) -> None:
         self.surface.fill(color)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 from src.core.render.base import Renderer, RendererError
 from src.core.render.opengl import OpenGLRenderer
@@ -37,10 +38,12 @@ def create_renderer(name: str | None) -> Renderer:
     renderer_cls = RENDERERS.get(key)
     if renderer_cls is None:
         log.warning(
-            "unknown renderer %r, falling back to %r (available: %s)",
-            name,
-            DEFAULT_RENDERER,
-            ", ".join(available_renderers()),
+            tr(
+                "log.render.unknown",
+                name=name,
+                fallback=DEFAULT_RENDERER,
+                available=", ".join(available_renderers()),
+            )
         )
         renderer_cls = RENDERERS[DEFAULT_RENDERER]
     return renderer_cls()

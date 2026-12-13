@@ -33,6 +33,7 @@ from typing import Any
 
 import pygame
 
+from src.core.i18n import tr
 from src.core.logger import get_logger
 from src.core.manager import Manager
 from src.core.reanim import Reanim, ReanimError, load_reanim
@@ -108,7 +109,7 @@ class AssetManager(Manager):
 
         self._index = {kind: {} for kind in AssetKind}
         if not self._root.is_dir():
-            log.warning("asset root not found: %s", self._root.resolve())
+            log.warning(tr("log.assets.root_missing", path=self._root.resolve()))
             self._scanned = True
             return self
 
@@ -132,9 +133,9 @@ class AssetManager(Manager):
 
         self._scanned = True
         counts = ", ".join(f"{kind.value}={len(bucket)}" for kind, bucket in self._index.items())
-        log.info("assets indexed from %s | %s", self._root, counts)
+        log.info(tr("log.assets.indexed", root=self._root, counts=counts))
         if duplicates:
-            log.debug("%d duplicate asset name(s) collapsed by depth", duplicates)
+            log.debug(tr("log.assets.duplicates", count=duplicates))
         return self
 
     @staticmethod
@@ -202,10 +203,10 @@ class AssetManager(Manager):
                 if pygame.display.get_surface() is not None:
                     surface = surface.convert_alpha()
             except pygame.error as exc:
-                log.warning("failed to load image %s: %s", path, exc)
+                log.warning(tr("log.assets.image_failed", path=path, error=exc))
                 surface = None
         else:
-            self._miss(AssetKind.IMAGE, norm, f"image '{key}' not found, using placeholder")
+            self._miss(AssetKind.IMAGE, norm, tr("log.assets.image_missing", name=key))
 
         if surface is None:
             # 占位图：品红底 + 白色对角叉，一眼看出缺图；尺寸固定，不影响布局调试
@@ -222,7 +223,7 @@ class AssetManager(Manager):
         """取音效。mixer 没起来或文件缺失时返回 ``None``。"""
         self._ensure()
         if pygame.mixer.get_init() is None:
-            self._miss(AssetKind.SOUND, normalize_key(key), "mixer not initialised, sound skipped")
+            self._miss(AssetKind.SOUND, normalize_key(key), tr("log.assets.sound_no_mixer"))
             return None
 
         norm = normalize_key(key)
@@ -233,12 +234,12 @@ class AssetManager(Manager):
 
         path = self._index[AssetKind.SOUND].get(norm)
         if path is None:
-            self._miss(AssetKind.SOUND, norm, f"sound '{key}' not found")
+            self._miss(AssetKind.SOUND, norm, tr("log.assets.sound_missing", name=key))
             return None
         try:
             sound = pygame.mixer.Sound(str(path))
         except pygame.error as exc:
-            self._miss(AssetKind.SOUND, norm, f"failed to load sound {path}: {exc}")
+            self._miss(AssetKind.SOUND, norm, tr("log.assets.sound_failed", path=path, error=exc))
             return None
         self._cache[cache_key] = sound
         return sound
@@ -264,11 +265,11 @@ class AssetManager(Manager):
 
         path = self._index[AssetKind.FONT].get(norm) if norm else None
         if path is None and norm:
-            self._miss(AssetKind.FONT, norm, f"font '{key}' not found, using default")
+            self._miss(AssetKind.FONT, norm, tr("log.assets.font_missing", name=key))
         try:
             font = pygame.font.Font(str(path) if path else None, size)
         except (OSError, pygame.error) as exc:
-            log.warning("failed to load font %s: %s", path, exc)
+            log.warning(tr("log.assets.font_failed", path=path, error=exc))
             font = pygame.font.Font(None, size)
         self._cache[cache_key] = font
         return font
@@ -289,7 +290,14 @@ class AssetManager(Manager):
             raise ReanimError(f"reanim '{key}' not found under {self._root}")
         anim = load_reanim(path)
         self._cache[cache_key] = anim
-        log.debug("parsed reanim %s: %d tracks, %d frames", anim.name, len(anim), anim.frame_count)
+        log.debug(
+            tr(
+                "log.assets.reanim_parsed",
+                name=anim.name,
+                tracks=len(anim),
+                frames=anim.frame_count,
+            )
+        )
         return anim
 
     def has_reanim(self, key: str) -> bool:
@@ -300,12 +308,12 @@ class AssetManager(Manager):
         """读文本文件（LawnStrings、关卡脚本等）。"""
         path = self.path(AssetKind.DATA, key)
         if path is None:
-            self._miss(AssetKind.DATA, normalize_key(key), f"text '{key}' not found")
+            self._miss(AssetKind.DATA, normalize_key(key), tr("log.assets.text_missing", name=key))
             return default
         try:
             return path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError as exc:
-            log.warning("failed to read %s: %s", path, exc)
+            log.warning(tr("log.assets.text_failed", path=path, error=exc))
             return default
 
     def json(self, key: str, *, default: Any = None) -> Any:
@@ -315,7 +323,7 @@ class AssetManager(Manager):
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
-            log.error("invalid json in %s: %s", key, exc)
+            log.error(tr("log.assets.json_invalid", name=key, error=exc))
             return default
 
     # ---------------------------------------------------------------- 维护
