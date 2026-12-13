@@ -86,9 +86,6 @@ class _RateMeter:
             self._count = 0
             self._elapsed = 0.0
 
-    def tick(self, dt: float) -> None:
-        self.add(1, dt)
-
     def reset(self) -> None:
         self._elapsed = 0.0
         self._count = 0
@@ -181,12 +178,6 @@ class Game:
         self._managers.append(manager)
         log.debug("manager '%s' registered", manager.name)
 
-    def get_manager(self, name: str) -> Manager:
-        for manager in self._managers:
-            if manager.name == name:
-                return manager
-        raise KeyError(f"no manager named '{name}'")
-
     def _apply_constants(self) -> None:
         """把 constants.json 的常量、settings.json 的偏好落到实例属性上。"""
         constants = self.configs.get_config("constants")
@@ -261,7 +252,14 @@ class Game:
 
         pygame.display.init()
         pygame.font.init()
-        self._init_audio()
+
+        # 音频失败不该阻塞游戏（无头环境 / 无声卡机器）
+        try:
+            pygame.mixer.pre_init(44100, -16, 2, 512)
+            pygame.mixer.init()
+            log.debug("mixer ready: %s", pygame.mixer.get_init())
+        except pygame.error as exc:
+            log.warning("audio disabled: %s", exc)
 
         self.renderer = self._create_renderer(self.requested_renderer)
         self.renderer_name = self.renderer.name
@@ -316,15 +314,6 @@ class Game:
             raise SystemExit(f"cannot initialise any renderer ({available}): {exc}") from exc
         return fallback
 
-    def _init_audio(self) -> None:
-        """音频失败不该阻塞游戏（无头环境/无声卡机器）。"""
-        try:
-            pygame.mixer.pre_init(44100, -16, 2, 512)
-            pygame.mixer.init()
-            log.debug("mixer ready: %s", pygame.mixer.get_init())
-        except pygame.error as exc:
-            log.warning("audio disabled: %s", exc)
-
     # ================================================================ 主循环
     def run(self) -> None:
         """进入主循环，直到收到退出请求。渲染帧率不做限制。"""
@@ -338,7 +327,14 @@ class Game:
                 now = time.perf_counter()
                 frame_dt = now - self._last_time
                 self._last_time = now
-                self.step(frame_dt)
+
+                self._render_meter.add(1, frame_dt)
+
+                self.handle_event()  # 步骤 1：事件
+                if not self._running:  # 事件里可能已经请求退出
+                    break
+                self.update(frame_dt)  # 步骤 2：按固定步长补逻辑（0 步或多步）
+                self.draw()  # 步骤 3：画一帧并呈现
         except Exception:
             log.exception("unhandled exception in main loop")
             raise
@@ -363,28 +359,9 @@ class Game:
         self._render_meter.reset()
         self._logic_meter.reset()
 
-    def step(self, frame_dt: float) -> None:
-        """一帧 = 处理输入 → 更新逻辑 → 绘制。
-
-        ``frame_dt`` 是这一帧真实经过的秒数，与逻辑步长无关：
-        渲染快时一帧推进 0 步逻辑，渲染慢时一帧补多步。
-        抽出来便于无头测试与回放。
-        """
-        if not self._running:
-            return
-
-        self.frame_count += 1
-        self._render_meter.tick(frame_dt)
-
-        self.handle_event()
-        if not self._running:
-            return
-        self.update(frame_dt)
-        self.draw()
-
     # ------------------------------------------------------------- 步骤 1
     def handle_event(self) -> None:
-        """处理本帧全部输入事件。"""
+        """处理本帧全部输入事件；未处理的事件直接丢弃，P1 起交给场景栈。"""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 log.info("quit event received")
@@ -392,11 +369,6 @@ class Game:
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 log.info("ESC pressed")
                 self.quit()
-            else:
-                self.on_event(event)
-
-    def on_event(self, event: pygame.event.Event) -> None:
-        """未处理事件的钩子。P1 起交给场景栈分发。"""
 
     # ------------------------------------------------------------- 步骤 2
     def update(self, frame_dt: float) -> None:
@@ -412,7 +384,9 @@ class Game:
         steps = 0
         while self._accumulator >= self.logic_dt:
             self._accumulator -= self.logic_dt
-            self.update_logic(self.logic_dt)
+            for manager in self._managers:
+                if manager.started:
+                    manager.update(self.logic_dt)
             self.logic_ticks += 1
             steps += 1
 
@@ -434,42 +408,37 @@ class Game:
         # 逻辑帧率按真实时间统计：steps=0 也会推进时间，显示值会随之下降
         self._logic_meter.add(steps, frame_dt)
 
-    def update_logic(self, dt: float) -> None:
-        """推进一个固定逻辑步。只允许从 :meth:`update` 里按步长调用。"""
-        for manager in self._managers:
-            if manager.started:
-                manager.update(dt)
-
     # ------------------------------------------------------------- 步骤 3
     def draw(self) -> None:
-        """绘制一帧，再交给后端呈现。每帧必画，不受逻辑步影响。"""
-        renderer = self.renderer
-        if renderer is None:
-            return
-        self.draw_scene(renderer.surface)
-        renderer.present()
+        """绘制一帧再交给后端呈现。每帧必画，不受逻辑步影响。
 
-    def draw_scene(self, surface: pygame.Surface) -> None:
-        """唯一的通用绘制入口——换渲染后端时这段代码不变。
-
+        ``frame_count`` 在这里自增：真正画到屏幕上的才叫一帧，
+        因此渲染帧计数和逻辑步计数天然不一致。
+        这里是唯一的通用绘制入口——换渲染后端时这段代码不变。
         需要表现「两个逻辑帧之间」的平滑运动时，用 :attr:`interpolation_alpha`
         在实体上一帧与当前帧的位置之间插值。
         """
-        surface.fill(self.background)
-        if self._hud_font is None:
+        renderer = self.renderer
+        if renderer is None:
             return
+        self.frame_count += 1
+        surface = renderer.surface
+        surface.fill(self.background)
 
-        if self.show_fps:
-            text = (
-                f"{self._render_meter.value:5.1f} FPS"
-                f"  |  logic {self._logic_meter.value:4.1f} Hz"
-            )
-            label = self._hud_font.render(text, True, _TEXT_COLOR)
-            surface.blit(label, (self.width - label.get_width() - 10, 8))
+        if self._hud_font is not None:
+            if self.show_fps:
+                text = (
+                    f"{self._render_meter.value:5.1f} FPS"
+                    f"  |  logic {self._logic_meter.value:4.1f} Hz"
+                )
+                label = self._hud_font.render(text, True, _TEXT_COLOR)
+                surface.blit(label, (self.width - label.get_width() - 10, 8))
 
-        hint = f"{self.app_name} {self.version}  |  {self.renderer_name}  |  ESC to quit"
-        label = self._hud_font.render(hint, True, _TEXT_COLOR)
-        surface.blit(label, (10, self.height - label.get_height() - 8))
+            hint = f"{self.app_name} {self.version}  |  {self.renderer_name}  |  ESC to quit"
+            label = self._hud_font.render(hint, True, _TEXT_COLOR)
+            surface.blit(label, (10, self.height - label.get_height() - 8))
+
+        renderer.present()
 
     # ================================================================ 退出
     def quit(self) -> None:
@@ -511,16 +480,6 @@ class Game:
         if self.logic_dt <= 0.0:
             return 0.0
         return min(self._accumulator / self.logic_dt, 1.0)
-
-    @property
-    def fps(self) -> float:
-        """实测渲染帧率（不受限，取决于硬件与后端）。"""
-        return self._render_meter.value
-
-    @property
-    def logic_rate(self) -> float:
-        """实测逻辑帧率，正常应贴近 ``logic_fps``。"""
-        return self._logic_meter.value
 
     def __repr__(self) -> str:
         return (

@@ -25,7 +25,6 @@ log = get_logger(__name__)
 
 class OpenGLRenderer(Renderer):
     name = "opengl"
-    display_name = "OpenGL"
 
     def __init__(self) -> None:
         super().__init__()

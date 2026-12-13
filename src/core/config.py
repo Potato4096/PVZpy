@@ -136,8 +136,7 @@ class Config:
         return self._convert(key, self.require(key), str, _MISSING)
 
     def require_bool(self, key: str) -> bool:
-        self.require(key)  # 缺失时抛出带键名的错误
-        return self.get_bool(key)
+        return self.get_bool(key)  # 缺失时 get_bool 会抛出带键名的错误
 
     def _convert(self, key: str, raw: Any, caster: type, default: Any) -> Any:
         if raw is _MISSING:

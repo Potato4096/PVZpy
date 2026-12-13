@@ -18,7 +18,6 @@ log = get_logger(__name__)
 
 class SoftwareRenderer(Renderer):
     name = "software"
-    display_name = "软件渲染"
 
     def _init_window(self, *, title: str, resizable: bool, fullscreen: bool, hidden: bool) -> None:
         flags = 0

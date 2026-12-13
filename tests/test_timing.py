@@ -18,6 +18,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pytest
 
 from src.game import Game
+from tests.helpers import drive
 
 CONFIGS_DIR = Path("configs")
 
@@ -33,8 +34,7 @@ def game() -> Game:
 
 def ticks_after(game: Game, frame_dt: float, times: int = 1) -> int:
     before = game.logic_ticks
-    for _ in range(times):
-        game.step(frame_dt)
+    drive(game, frame_dt, times)
     return game.logic_ticks - before
 
 
@@ -74,18 +74,17 @@ def test_long_stall_is_clamped(game: Game) -> None:
 def test_render_frames_count_independently(game: Game) -> None:
     """渲染帧计数与逻辑步计数互不影响。"""
     frames_before, ticks_before = game.frame_count, game.logic_ticks
-    for _ in range(30):
-        game.step(game.logic_dt / 30)
+    drive(game, game.logic_dt / 30, times=30)
     assert game.frame_count - frames_before == 30
     assert game.logic_ticks - ticks_before == 1
 
 
 def test_interpolation_alpha_tracks_fraction(game: Game) -> None:
     """渲染插值系数等于累加器里的亚步长占比。"""
-    game.step(game.logic_dt * 0.5)
+    drive(game, game.logic_dt * 0.5)
     assert game.interpolation_alpha == pytest.approx(0.5, abs=1e-6)
 
-    game.step(game.logic_dt * 0.6)  # 累计 1.1 步 → 推进 1 步，余 0.1
+    drive(game, game.logic_dt * 0.6)  # 累计 1.1 步 → 推进 1 步，余 0.1
     assert game.interpolation_alpha == pytest.approx(0.1, abs=1e-6)
 
 

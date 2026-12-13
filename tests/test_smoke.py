@@ -12,6 +12,7 @@ import pygame
 import pytest
 
 from src.game import Game
+from tests.helpers import drive
 
 CONFIGS_DIR = Path("configs")
 
@@ -41,8 +42,7 @@ def test_managers_started_in_order(game: Game) -> None:
 
 def test_steps_run_without_error(game: Game) -> None:
     game._running = True
-    for _ in range(30):
-        game.step(1 / 60)
+    drive(game, 1 / 60, times=30)
     game._running = False
     assert game.screen is not None
 

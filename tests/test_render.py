@@ -24,6 +24,7 @@ from src.core.render import (
     create_renderer,
 )
 from src.game import Game
+from tests.helpers import drive
 
 
 def _use_driver(name: str | None) -> None:
@@ -124,8 +125,7 @@ def test_game_falls_back_when_backend_unavailable(tmp_path: Path) -> None:
         assert game.renderer_name in {"software", "opengl"}
         assert game.screen is not None
         game._running = True
-        for _ in range(3):
-            game.step(1 / 60)
+        drive(game, 1 / 60, times=3)
         game._running = False
     finally:
         game.shutdown()

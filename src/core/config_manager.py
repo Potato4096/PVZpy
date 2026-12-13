@@ -168,9 +168,3 @@ class ConfigManager(Manager):
 
     def __repr__(self) -> str:
         return f"<ConfigManager dir={self.config_dir} loaded={self.names()}>"
-
-    # -------------------------------------------------------------- 单例入口
-    @classmethod
-    def instance(cls) -> ConfigManager:
-        """显式拿单例（与 ``ConfigManager()`` 等价，可读性更好）。"""
-        return cls()

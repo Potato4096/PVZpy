@@ -162,16 +162,12 @@ PVZpy/
 Game.run()
  └─ while running:
       frame_dt = perf_counter() - last            # 实测帧间隔，不做帧率限制
-      Game.step(frame_dt)
-        ├─ handle_event()                          # 事件泵：QUIT / ESC，其余交 on_event
-        ├─ update(frame_dt)                        # 累加 → 按 logic_dt 补 0..N 个逻辑步
-        │    ├─ accumulator += min(frame_dt, max_frame_time)
-        │    ├─ while accumulator >= logic_dt:
-        │    │     accumulator -= logic_dt
-        │    │     update_logic(logic_dt)          # 管理器 / 场景，只认固定步长
-        │    └─ 单帧最多补 max_updates_per_frame 步，超出丢弃积压并告警
-        └─ draw()                                  # 每帧必画
-             └─ draw_scene(renderer.surface) → renderer.present()
+      handle_event()                              # 步骤 1：QUIT / ESC，其余丢弃（P1 起交场景栈）
+      update(frame_dt)                            # 步骤 2：累加 → 按 logic_dt 补 0..N 个逻辑步
+       ├─ accumulator += min(frame_dt, max_frame_time)
+       ├─ while accumulator >= logic_dt: 各管理器 update(logic_dt)
+       └─ 单帧最多补 max_updates_per_frame 步，超出丢弃积压并告警
+      draw()                                      # 步骤 3：每帧必画 → renderer.present()
 ```
 
 由此产生两种正常情形，都不需要特判：
@@ -239,9 +235,11 @@ renderer.shutdown()
 游戏侧的绘制只接收一个 `Surface`，内部没有任何后端分支：
 
 ```python
-def draw_scene(self, surface: pygame.Surface) -> None:
+def draw(self) -> None:
+    surface = self.renderer.surface
     surface.fill(self.background)
     surface.blit(sprite, (x, y))
+    self.renderer.present()
 ```
 
 两条路径的差别只在 `present()`：

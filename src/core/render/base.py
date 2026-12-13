@@ -8,7 +8,7 @@
 - ``software``：surface 就是窗口表面，``flip`` 即呈现，零拷贝
 - ``opengl``：surface 是离屏画布，呈现时上传为纹理、全屏四边形贴图后 swap
 
-因此 ``Game.draw_scene(surface)`` 不需要知道当前用的是哪个后端。
+因此 ``Game.draw()`` 不需要知道当前用的是哪个后端。
 新增后端（vulkan / d3d / metal）只需三步：
 
 1. 继承 :class:`Renderer`，实现 ``_init_window`` / ``clear`` / ``present``
@@ -40,8 +40,6 @@ class Renderer(ABC):
 
     #: 配置里使用的名字，写进 ``display.renderer`` 的就是它
     name: ClassVar[str] = "base"
-    #: 给人看的名字，日志与设置界面用
-    display_name: ClassVar[str] = "Base"
 
     def __init__(self) -> None:
         self.width: int = 0

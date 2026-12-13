@@ -84,11 +84,6 @@ class ReanimFrame:
     text: str | None = None
     font: str | None = None
 
-    def scaled_size(self, image_size: tuple[int, int]) -> tuple[int, int]:
-        """返回图片按 ``sx/sy`` 缩放后的像素尺寸，最小 1 像素。"""
-        w, h = image_size
-        return max(1, round(w * self.sx)), max(1, round(h * self.sy))
-
 
 @dataclass(frozen=True, slots=True)
 class PoseItem:
@@ -311,10 +306,6 @@ class Reanim:
             )
         return tuple(items)
 
-    def time_to_frames(self, seconds: float) -> float:
-        """秒 → 帧位置。"""
-        return seconds * self.fps
-
     def __len__(self) -> int:
         return len(self.tracks)
 
@@ -451,10 +442,6 @@ _TRANSFORM_CACHE: dict[tuple[int, int, int, float], tuple[pygame.Surface, float,
 _TRANSFORM_CACHE_LIMIT = 512
 
 
-def clear_transform_cache() -> None:
-    _TRANSFORM_CACHE.clear()
-
-
 def transform_image(
     image: pygame.Surface, sx: float, sy: float, kx: float, alpha: float
 ) -> tuple[pygame.Surface, float, float]:
@@ -520,29 +507,3 @@ def draw_pose(
         target.blit(surf, (ox + item.x + dx - w / 2, oy + item.y + dy - h / 2))
         drawn += 1
     return drawn
-
-
-def pose_bounds(
-    items: Iterable[PoseItem], get_image: ImageGetter
-) -> tuple[float, float, float, float]:
-    """估算一帧的外接矩形 ``(left, top, right, bottom)``，用于裁剪与命中框。
-
-    按左上角锚点估算，不计算旋转带来的外扩——旋转后的图最多比这个框大一圈，
-    需要精确包围盒时再对每张图做一次 ``transform_image``。
-    """
-    left = top = float("inf")
-    right = bottom = float("-inf")
-    for item in items:
-        image = get_image(item.image)
-        if image is None:
-            continue
-        w, h = image.get_size()
-        right_edge = item.x + abs(item.sx) * w
-        bottom_edge = item.y + abs(item.sy) * h
-        left = min(left, item.x)
-        right = max(right, right_edge)
-        top = min(top, item.y)
-        bottom = max(bottom, bottom_edge)
-    if left > right:
-        return (0.0, 0.0, 0.0, 0.0)
-    return (left, top, right, bottom)

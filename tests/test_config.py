@@ -46,7 +46,6 @@ def test_load_all_only_picks_json(config_dir: Path) -> None:
 
 def test_singleton_identity() -> None:
     assert ConfigManager() is ConfigManager()
-    assert ConfigManager.instance() is ConfigManager()
 
 
 def test_dotted_get_and_list_index(config_dir: Path) -> None:

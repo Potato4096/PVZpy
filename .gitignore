@@ -40,3 +40,4 @@ logs/
 *.log
 screenshot_*.png
 *.tmp
+*.miora

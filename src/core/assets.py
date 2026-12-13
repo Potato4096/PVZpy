@@ -90,7 +90,6 @@ class AssetManager(Manager):
         self._root = Path(root)
         self._index: dict[AssetKind, dict[str, Path]] = {kind: {} for kind in AssetKind}
         self._cache: dict[tuple[AssetKind, str], Any] = {}
-        self._placeholders: dict[str, pygame.Surface] = {}
         self._scanned = False
         self._missing_reported: set[tuple[AssetKind, str]] = set()
 
@@ -209,21 +208,14 @@ class AssetManager(Manager):
             self._miss(AssetKind.IMAGE, norm, f"image '{key}' not found, using placeholder")
 
         if surface is None:
-            surface = self._placeholder(norm)
+            # 占位图：品红底 + 白色对角叉，一眼看出缺图；尺寸固定，不影响布局调试
+            surface = pygame.Surface((32, 32), pygame.SRCALPHA)
+            surface.fill((196, 32, 196, 200))
+            pygame.draw.rect(surface, (255, 255, 255, 230), surface.get_rect(), 1)
+            pygame.draw.line(surface, (255, 255, 255, 160), (0, 0), (31, 31))
+            pygame.draw.line(surface, (255, 255, 255, 160), (31, 0), (0, 31))
         self._cache[cache_key] = surface
         return surface
-
-    def _placeholder(self, key: str) -> pygame.Surface:
-        cached = self._placeholders.get(key)
-        if cached is not None:
-            return cached
-        surf = pygame.Surface((32, 32), pygame.SRCALPHA)
-        surf.fill((196, 32, 196, 200))
-        pygame.draw.rect(surf, (255, 255, 255, 230), surf.get_rect(), 1)
-        pygame.draw.line(surf, (255, 255, 255, 160), (0, 0), (31, 31))
-        pygame.draw.line(surf, (255, 255, 255, 160), (31, 0), (0, 31))
-        self._placeholders[key] = surf
-        return surf
 
     # ---------------------------------------------------------------- 音频
     def sound(self, key: str) -> pygame.mixer.Sound | None:
@@ -330,7 +322,6 @@ class AssetManager(Manager):
     def clear(self) -> None:
         """清空缓存（贴图/音效/动画），索引保留。"""
         self._cache.clear()
-        self._placeholders.clear()
         self._missing_reported.clear()
 
     def on_startup(self) -> None:
