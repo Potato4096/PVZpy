@@ -69,11 +69,6 @@
     "newspaper": "读报僵尸"
   },
   "log": {
-    "main.missing_dep": "缺少依赖：{error}",
-    "main.install_hint": "请先运行：.venv/Scripts/python.exe -m pip install -r requirements.txt",
-    "main.interrupted": "用户中断（Ctrl+C）",
-    "main.fatal": "致命错误，终止运行",
-    "main.exit": "PVZpy 正常退出",
     "config.reloaded": "配置 '{name}' 已从 {path} 重新加载",
     "config.saved": "配置 '{name}' 已保存到 {path}",
     "config_mgr.rebound": "ConfigManager 重新绑定到 {dir}",

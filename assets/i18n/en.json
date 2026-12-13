@@ -69,11 +69,6 @@
     "newspaper": "Newspaper Zombie"
   },
   "log": {
-    "main.missing_dep": "missing dependency: {error}",
-    "main.install_hint": "run: .venv/Scripts/python.exe -m pip install -r requirements.txt",
-    "main.interrupted": "interrupted by user (Ctrl+C)",
-    "main.fatal": "fatal error, aborting",
-    "main.exit": "PVZpy exited normally",
     "config.reloaded": "config '{name}' reloaded from {path}",
     "config.saved": "config '{name}' saved to {path}",
     "config_mgr.rebound": "ConfigManager re-bound to {dir}",

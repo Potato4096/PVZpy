@@ -69,11 +69,6 @@
     "newspaper": "讀報殭屍"
   },
   "log": {
-    "main.missing_dep": "缺少相依套件：{error}",
-    "main.install_hint": "請先執行：.venv/Scripts/python.exe -m pip install -r requirements.txt",
-    "main.interrupted": "使用者中斷（Ctrl+C）",
-    "main.fatal": "致命錯誤，終止執行",
-    "main.exit": "PVZpy 正常結束",
     "config.reloaded": "設定 '{name}' 已從 {path} 重新載入",
     "config.saved": "設定 '{name}' 已儲存到 {path}",
     "config_mgr.rebound": "ConfigManager 重新綁定到 {dir}",

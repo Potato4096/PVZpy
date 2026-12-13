@@ -353,17 +353,20 @@ log.info(tr("log.game.ready", width=w, height=h, tps=tps, dt=dt, renderer=name))
 
 | 阶段 | 语言 |
 | --- | --- |
-| 语言表就绪前（`main` 的启动几行、ConfigManager 加载配置） | **固定英文**，`main.py` 里直接写字面量 |
+| `main.py`（横幅、启动、依赖缺失、中断、退出码收尾） | **固定英文**：进程级日志，直接写字面量，**一次 `tr()` 都不调** |
+| 语言表就绪前（`ConfigManager` 加载配置） | **固定英文**：`I18n` 排在它后面，此时还没读到 `i18n.language` |
 | `I18n.on_startup` 之后 | `tr()` 跟随 `settings.json` 的 `i18n.language` |
 
 不做「启动时先读一遍 settings.json 猜语言」这种探测：多一条读盘路径，只为了翻译三四行日志，不划算。
+`main.py` 的日志因此不进语言包——它的失败路径（ImportError / Ctrl+C / 未捕获异常）本来就可能在语言表不存在时触发，
+翻不动也不必翻。
 
 四条约束：
 
 1. 占位符用 `{}` 而不是 `%s`——先翻译再拼装，`log.info(tr(...))` 只传一个成品字符串。
 2. i18n 自己的两条告警（`missing translation` / `bad format`）**必须留在英文**，否则会自己翻自己。
 3. 异常消息（`ConfigError` / `RendererError` / `ReanimError`）保持英文：面向开发者、被测试断言、要进 traceback。
-4. 所有 `log.*` 键也放在语言包的 `log` 段里，三份语言包键集合必须一致（`tests/test_i18n.py` 强制）。
+4. 除 `main.py` 外，所有 `log.*` 键都放在语言包的 `log` 段里，三份语言包键集合必须一致（`tests/test_i18n.py` 强制）。
 
 ---
 
@@ -690,7 +693,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（可调数值放 `configs/*.json`，Python 里只留编译期常量）。
 - 资源名宽松匹配（见 §8.2），不强制文件名与代码 id 一致。
 - 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
-- **玩家可见文本一律 `game.i18n.t("a.b")`（§8.4），源码里不写死中文；日志用 `tr("log.x.y")`（§6）。**
+- **玩家可见文本一律 `game.i18n.t("a.b")`（§8.4），源码里不写死中文；日志用 `tr("log.x.y")`（§6），`main.py` 例外——它是纯英文。**
 
 **代码风格**
 - 全量类型注解；纯数据用 `@dataclass(frozen=True, slots=True)`。

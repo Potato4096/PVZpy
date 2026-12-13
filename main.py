@@ -10,7 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-from src.core.i18n import tr
 from src.core.logger import get_logger, setup_logging
 
 #: 启动横幅，日志初始化后立刻逐行输出（含行尾空格，保持图形完整）
@@ -40,8 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from src.game import Game  # 延迟导入：pygame 缺失时能给出可读的报错
     except ImportError as exc:
-        log.critical(tr("log.main.missing_dep", error=exc))
-        log.critical(tr("log.main.install_hint"))
+        log.critical("missing dependency: %s", exc)
+        log.critical("run: .venv/Scripts/python.exe -m pip install -r requirements.txt")
         return 1
 
     game: Game | None = None
@@ -49,16 +48,16 @@ def main(argv: list[str] | None = None) -> int:
         game = Game()
         game.run()
     except KeyboardInterrupt:
-        log.warning(tr("log.main.interrupted"))
+        log.warning("interrupted by user (Ctrl+C)")
         return 130
     except Exception:
-        log.exception(tr("log.main.fatal"))
+        log.exception("fatal error, aborting")
         return 1
     finally:
         if game is not None:
             game.shutdown()
 
-    log.info(tr("log.main.exit"))
+    log.info("PVZpy exited normally")
     return 0
 
 
