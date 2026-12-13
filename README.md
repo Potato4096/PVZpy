@@ -23,7 +23,9 @@
 | --- | --- |
 | `main.py` | 唯一程序入口 |
 | `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
-| `assets/` | 美术、音效、字体、数值配置（`images` / `sounds` / `bgm` / `fonts` / `data`） |
+| `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好、数值表、`levels/` 关卡 |
+| `assets/` | 美术与音频资源（`images` / `sounds` / `bgm` / `fonts`） |
+| `logs/` | 运行日志（`FILE_LOGGING = True` 时才生成，已 gitignore） |
 | `saves/` | 本地存档（已 gitignore） |
 | `tests/` | 单元测试与无头冒烟测试 |
 | `docs/` | 架构与计划文档 |
@@ -31,5 +33,13 @@
 ## 环境
 
 - Python 3.14.7
-- pygame-ce 2.5.8
-- Windows（开发环境），逻辑分辨率 1280×720
+- pygame-ce 2.5.8 / colorlog
+- Windows（开发环境），窗口 800×600
+
+## 启动方式
+
+必须在**项目根目录**运行，配置与资源都走相对路径：
+
+```bash
+python main.py
+```

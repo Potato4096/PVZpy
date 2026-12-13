@@ -1,0 +1,29 @@
+{
+  "app": {
+    "name": "PVZpy",
+    "title": "PVZpy · 植物大战僵尸重制版",
+    "version": "0.1.0"
+  },
+  "window": {
+    "width": 800,
+    "height": 600,
+    "resizable": false,
+    "centered": true,
+    "fullscreen": false,
+    "vsync": false
+  },
+  "render": {
+    "fps": 60,
+    "dt_max": 0.0333,
+    "background": [22, 24, 26]
+  },
+  "lawn": {
+    "cols": 9,
+    "rows": 5,
+    "cell_width": 80,
+    "cell_height": 96,
+    "origin_x": 40,
+    "origin_y": 96,
+    "mower_x": 16
+  }
+}

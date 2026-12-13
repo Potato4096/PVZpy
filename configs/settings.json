@@ -1,0 +1,16 @@
+{
+  "audio": {
+    "master": 0.8,
+    "bgm": 0.6,
+    "sfx": 0.8,
+    "muted": false
+  },
+  "display": {
+    "show_fps": true,
+    "fullscreen": false
+  },
+  "gameplay": {
+    "speed": 1.0,
+    "auto_collect_sun": false
+  }
+}

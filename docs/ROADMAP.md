@@ -10,8 +10,8 @@
 
 | 阶段 | 主题 | 核心产出 | 验收标准 | 预估 |
 | --- | --- | --- | --- | --- |
-| **P0** | 工程骨架 | 可启动窗口、配置、依赖、git 规范 | 运行 `python main.py` 出现 1280×720 窗口，ESC 退出，FPS 显示正常 | 0.5d |
-| **P1** | 引擎核心 | 场景栈、资源、动画、音频、事件、输入、视口 | 两个场景可互相切换；播放一段动画与音效；窗口可缩放不变形 | 2d |
+| **P0** | 工程骨架 | 800×600 窗口、日志、配置管理器、管理器基类 | `python main.py` 出窗口，日志按 `[时间][模块][级别]` 打印，常量从 JSON 读出 | 0.5d |
+| **P1** | 引擎核心 | 场景栈、资源、动画、音频、事件、输入 | 两个场景可互相切换；播放一段动画与音效；素材缺失不崩 | 2d |
 | **P2** | 战场与网格 | 草坪、背景、网格坐标、悬停高亮 | 屏幕上出现草坪，鼠标悬停格子高亮，F1 可见网格与坐标 | 1d |
 | **P3** | 种植与阳光 | 卡槽选择、落位、冷却、阳光经济、3 种植物 | 花费阳光种下向日葵/豌豆射手/坚果，阳光产出与消耗正确 | 1.5d |
 | **P4** | 僵尸与战斗 | 僵尸状态机、豌豆命中、伤害、死亡、小推车 | 僵尸走过来、啃植物、被豌豆打死；僵尸到家触发小推车 | 2d |
@@ -26,16 +26,20 @@
 
 **目标**：把「能跑起来的最小骨架」立住，后续所有代码有地方放。
 
-- [ ] `.gitignore`：`__pycache__/`、`.venv/`、`saves/*.json`、`*.pyc`、`.ruff_cache/`
-- [ ] `requirements.txt`：`pygame-ce==2.5.8`；`requirements-dev.txt`：`pytest`、`ruff`
-- [ ] `src/config.py`：分辨率、网格尺寸与原点、FPS、图层常量、路径常量、颜色
-- [ ] `src/game.py`：`Game` 类（窗口、时钟、`running` 标志、`run()` 主循环、ESC 退出）
-- [ ] `main.py`：入口，`if __name__ == "__main__"`，构造并运行 `Game`
-- [ ] `src/core/viewport.py`：逻辑画布 ↔ 窗口坐标换算（本阶段先做等比例缩放）
-- [ ] 建立 `assets/`、`saves/`、`tests/`、`docs/` 空目录与 `.gitkeep`
-- [ ] `README.md`：环境准备、启动命令、目录说明
+- [x] `.gitignore`：`__pycache__/`、`.venv/`、`logs/`、`saves/*.json`、`*.pyc`、`.ruff_cache/`
+- [x] `requirements.txt`：`pygame-ce==2.5.8`、`colorlog`；`requirements-dev.txt`：`pytest`、`ruff`
+- [x] `src/core/logger.py`：colorlog 彩色控制台 + 可选文件输出（`LOG_LEVEL` / `FILE_LOGGING`）
+- [x] `src/core/manager.py`：`Manager` 基类（`startup` / `update` / `shutdown`）
+- [x] `src/core/config.py`：`Config`（点号路径读写、原子保存、类型化取值）
+- [x] `src/core/config_manager.py`：`ConfigManager` 单例，遍历 `configs/*.json` 全量加载
+- [x] `configs/constants.json` + `configs/settings.json`
+- [x] `src/game.py`：`Game`（管理器启动 → 应用常量 → 建窗口 → 主循环、ESC 退出）
+- [x] `main.py`：日志初始化 → 构造 `Game` → `run()`，异常有退出码
+- [x] 建立 `assets/`、`configs/`、`saves/`、`logs/`、`tests/`、`docs/` 目录
+- [x] `tests/`：`Config` 读写往返 + 无头冒烟测试
+- [x] `README.md`：环境准备、启动命令、目录说明
 
-**验收**：`python main.py` 弹出窗口，标题正确，按 ESC 或点关闭按钮正常退出，无报错、无残留进程。
+**验收**：`python main.py` 弹出 800×600 窗口，日志形如 `[2026-12-13 15:25:02][game][INFO] game ready (800x600 @ 60 fps)`，ESC 或关闭按钮退出码 0；`pytest` 全绿。
 **提交**：`chore(P0): 建立工程骨架与运行基线`
 
 ---
@@ -124,7 +128,7 @@
 - [ ] `ui/hud.py`：波次进度条 + 旗标 + 僵尸头标记
 - [ ] `scenes/result_scene.py`：胜利（解锁下一关、奖励）/ 失败（重试 / 回菜单）
 - [ ] `scenes/battle_scene.py`：接入暂停（`pause_layer.py`）、重开、退出
-- [ ] `assets/data/levels/1-1.json`：3 波、含一个大波
+- [ ] `configs/levels/1-1.json`：3 波、含一个大波
 - [ ] `tests/test_wave.py`：总生成数守恒、波次按序、清空后判定胜利
 
 **验收**：1-1 从开局打到通关，进度条与旗标正确；放跑僵尸进入失败结算；暂停后战斗状态完全冻结（阳光不再增长、僵尸不动）。

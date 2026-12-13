@@ -32,8 +32,11 @@ saves/*.tmp
 *.swp
 .DS_Store
 Thumbs.db
+.workbuddy/
 
 # ---- 调试产物 ----
 debug/
+logs/
 *.log
 screenshot_*.png
+*.tmp

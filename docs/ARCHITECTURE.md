@@ -10,12 +10,14 @@
 | 决策点 | 选择 | 理由 |
 | --- | --- | --- |
 | 渲染库 | **pygame-ce 2.5.8**（`import pygame`） | Python 3.14 有 cp314 轮子；社区维护版，性能与 API 兼容 pygame 2.x |
-| 运行基线 | 固定逻辑分辨率 **1280×720**，窗口缩放 + 黑边留白 | 所有坐标、美术尺寸、UI 布局只按逻辑分辨率写，窗口拖动/全屏不返工 |
+| 运行基线 | 固定窗口 **800×600**（PVZ 原版比例），不做缩放层 | 坐标即像素，省掉一层换算；窗口固定，UI 不会因缩放走样 |
 | 帧率 | 60 FPS 上限，`dt` 秒制并夹在 `[0, 1/30]` | 上百僵尸同屏时掉帧不会导致穿模/瞬移 |
 | 实体模型 | 轻量继承层次（非 ECS） | 实体类型有限（植物/僵尸/投射物/掉落物），继承 + 组合足够，ECS 属过度设计 |
-| 配置驱动 | JSON（植物/僵尸/关卡）→ dataclass | 调数值不改代码；关卡与内容扩展成本最低 |
+| 配置驱动 | JSON（`configs/*.json`）→ `Config` 对象 | 调数值不改代码；一个文件对应一个 `Config`，`ConfigManager` 全量加载 |
 | 解耦 | 同步事件总线（`EventBus`） | 僵尸死亡 → 掉阳光/加进度/播特效，无需互相持有引用 |
 | 层级划分 | **逻辑层不依赖 pygame 显示** | `world/` 可在无头环境跑单元测试与批量平衡仿真 |
+| 路径 | 全部用相对路径，以项目根为工作目录 | 不单独维护路径模块，改目录就是改字符串 |
+| 日志 | `colorlog` 彩色控制台 + 可选文件输出（默认关） | 开发期一眼看清「哪个模块 / 什么级别」 |
 | 存档 | `saves/*.json`，带 `schema_version` + 原子写 | 崩溃不损坏存档；后续加字段可迁移 |
 
 **明确不做（v1 非目标）**：联机、手机移植、无尽/小游戏模式、Dr. Zomboss Boss 战、3D/粒子物理。
@@ -36,9 +38,9 @@
 │ 玩法层    world/    草坪网格 · 波次调度 · 阳光经济 · 碰撞 · 关卡 │
 ├────────────────────────────────────────────────────────────┤
 │ 引擎层    core/     场景栈 · 实体基类 · 资源 · 动画 · 音频      │
-│                     事件 · 输入 · 视口 · 计时 · 文本 · 调试    │
+│                     事件 · 输入 · 配置 · 计时 · 文本 · 调试    │
 ├────────────────────────────────────────────────────────────┤
-│ 数据层    defs/ (schema+registry+loader) · assets/data/*.json │
+│ 数据层    defs/ (schema+registry+loader) · configs/*.json    │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,7 +49,7 @@
 1. 只能向下依赖，**禁止** `core/` 反向 import `entities/`、`world/`、`scenes/`。
 2. `world/` 不得 `import pygame.display`，只可用 `pygame.Rect`、`Vector2` 等纯数学类型 → 保证可测试。
 3. 跨模块通信只走三条路：`BattleWorld` 持有的数据、`EventBus` 事件、构造函数注入。
-4. 全局单例只允许 `Game`、`AssetManager`、`AudioManager`（挂在 `Game` 上传递，不做模块级 `global`）。
+4. 全局单例只允许 `ConfigManager`（配置读写入口）；其余管理器由 `Game` 持有并注入，不做模块级 `global`。
 
 ---
 
@@ -73,29 +75,35 @@ PVZpy/
 │   ├── sounds/              # 音效（种植 / 射击 / 啃食 / 爆炸）
 │   ├── bgm/                 # 背景音乐
 │   ├── fonts/               # 中文字体（必须随包，避免系统缺字）
-│   └── data/
-│       ├── plants.json      # 植物数值表
-│       ├── zombies.json     # 僵尸数值表
-│       ├── projectiles.json # 投射物表
-│       └── levels/1-1.json  # 每关一个文件
-├── saves/                   # profile.json（设置 + 进度），已 gitignore
+│   └── fonts/               # 中文字体（必须随包，避免系统缺字）
+├── configs/                 # 配置目录：一个 json = 一个 Config 对象
+│   ├── constants.json       # 运行常量（窗口 / 帧率 / 草坪网格），启动时读取
+│   ├── settings.json        # 用户偏好（音量 / 显示），运行期可写回
+│   ├── plants.json          # 植物数值表
+│   ├── zombies.json         # 僵尸数值表
+│   ├── projectiles.json     # 投射物表
+│   └── levels/1-1.json      # 关卡文件；子目录不参与自动加载，按需读取
+├── logs/                    # 运行日志（已 gitignore，FILE_LOGGING 打开才有）
+├── saves/                   # 存档（已 gitignore）
 ├── tests/
 │   ├── test_lawn.py         # 网格坐标换算 / 占位
 │   ├── test_wave.py         # 波次调度与总数守恒
 │   └── test_smoke.py        # 无头跑 N 帧不崩
 └── src/
     ├── __init__.py
-    ├── config.py            # 全局常量：分辨率 / 网格尺寸 / 图层 / 颜色 / 路径 / 默认参数
-    ├── game.py              # Game：窗口、时钟、场景栈、全局资源与事件总线持有者
+    ├── game.py              # Game：启动管理器 → 应用常量 → 建窗口 → 主循环
     ├── core/                # ── 引擎层：与「僵尸」无关 ──
+    │   ├── logger.py        # 日志：colorlog 彩色控制台 + 可选文件（默认关）
+    │   ├── manager.py       # Manager 基类：startup / update / shutdown 生命周期
+    │   ├── config.py        # Config：单个 json 的读取、点号路径修改、原子保存
+    │   ├── config_manager.py# ConfigManager：单例，遍历 configs/*.json 全量加载
     │   ├── scene.py         # Scene 基类（on_enter/on_exit/handle_event/update/draw）+ SceneManager(栈式)
     │   ├── entity.py        # Entity / AnimatedEntity / EntityGroup（可叠加渲染、按 layer+sort_key 排序）
     │   ├── assets.py        # AssetManager：图片/字体/音效缓存、缺资源回退占位图、打包后路径解析
     │   ├── animation.py     # Animation(帧序列+fps+loop) / Animator(状态切换 + 单次播放回调)
     │   ├── audio.py         # AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
     │   ├── events.py        # EventBus：subscribe/unsubscribe/publish，Event 常量枚举
-    │   ├── input.py         # InputState：鼠标/键盘快照、物理坐标→逻辑坐标、点击/拖拽语义
-    │   ├── viewport.py      # 逻辑分辨率→窗口的缩放、黑边、坐标双向换算、窗口 resize/全屏
+    │   ├── input.py         # InputState：鼠标/键盘快照、点击/拖拽语义
     │   ├── timer.py         # Timer(一次性) / Cooldown(可重置) / Ticker(周期回调)
     │   ├── text.py          # 文本渲染 LRU 缓存（避免每帧 render）
     │   └── debug.py         # F1 调试面板：FPS/实体数/命中框/网格/波次状态
@@ -147,12 +155,10 @@ PVZpy/
 Game.run()
  └─ while running:
       dt = clock.tick(60)/1000  (夹到 ≤1/30)
-      input.poll()              # 事件泵 + 生成 InputState（已换算为逻辑坐标）
-      scene_manager.handle_input(input)
+      事件泵 → QUIT / ESC 退出；其余事件交给场景栈
+      各管理器 update(dt)
       scene_manager.update(dt)  # 仅栈顶（暂停浮层只覆盖渲染，不推进战斗）
-      viewport.begin()          # 得到 1280×720 逻辑画布
-      scene_manager.draw(canvas) # 栈内所有场景自底向上绘制（暂停时下层仍可见）
-      viewport.end()            # 缩放到窗口 + 黑边
+      scene_manager.draw(screen) # 栈内所有场景自底向上绘制（暂停时下层仍可见）
       pygame.display.flip()
 ```
 
@@ -214,7 +220,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ## 6. 数据驱动设计
 
-`assets/data/plants.json`（节选）：
+`configs/plants.json`（节选）：
 
 ```json
 {
@@ -230,7 +236,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 }
 ```
 
-`assets/data/levels/1-1.json`（节选）：
+`configs/levels/1-1.json`（节选）：
 
 ```json
 {
@@ -256,22 +262,25 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ## 7. 全局约定
 
-**坐标与网格**（写入 `config.py`，全项目唯一来源）
+**坐标与网格**（`configs/constants.json` 的 `lawn` 段，全项目唯一来源）
 
 ```
-逻辑画布     1280 × 720
+窗口 / 画布  800 × 600（固定，不缩放）
 顶部 UI 栏   y ∈ [0, 96]        卡槽 / 阳光 / 暂停
-草坪        9 列 × 5 行，格子 104 × 112
-            原点 (168, 108)，总 936 × 560
-小推车      每行 x ≈ 96
-底部留白     y ∈ [668, 720]     进度条 / 提示
+草坪        9 列 × 5 行，格子 80 × 96
+            原点 (40, 96)，总 720 × 480
+小推车      每行 x ≈ 16
+剩余空间     y ∈ [576, 600]     进度条 / 提示
 ```
+
+网格坐标由 `Lawn` 用 `origin + col * cell_width` 现算，代码里**不写死像素值**，
+改 `constants.json` 即可整体平移/缩放草坪。
 
 **图层 z-order**：`BG 0 < 地面物件 10 < 植物 20 < 投射物 30 < 僵尸 40 < 掉落物 50 < 特效 60 < 小推车 70 < 手持预览 80 < UI 90 < 调试 100`。
 同层内按 `(row, -x)` 排序，保证后排植物被前排遮挡、僵尸互相压叠自然。
 
 **命名**
-- 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（放 `config.py` 或 `events.py`）。
+- 模块 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE`（可调数值放 `configs/*.json`，Python 里只留编译期常量）。
 - 资源 id 与文件名一致：`plants.json` 的 `"peashooter"` ↔ `assets/images/plants/peashooter.png`。
 - 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
 
