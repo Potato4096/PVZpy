@@ -114,7 +114,9 @@ PVZpy/
 │   ├── test_events.py            # ✅ 派发、退订、owner 批量退订、延迟队列与重入
 │   ├── test_timer.py             # ✅ 到期只触发一次、冷却就绪语义、Ticker 补发与浮点容差
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
+│   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
 │   ├── test_timer.py             # ✅ 到期只触发一次、冷却就绪语义、Ticker 补发与浮点容差
+│   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
@@ -730,6 +732,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
 | `test_timer.py` | `Timer` 到期只触发一次/重开/取消/零时长、`Cooldown` 初始就绪与 `progress`、`Ticker` 大步长补发与浮点容差 |
 | `test_timer.py` | `Timer` 到期只触发一次/重开/取消/零时长、`Cooldown` 初始就绪与 `progress`、`Ticker` 大步长补发与浮点容差 |
+| `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_events.py` | 同步派发与载荷、退订幂等、owner 批量退订（`None` 不参与）、派发中退订/订阅、监听者异常不阻断、`defer`+`flush` 上限与重入链、`clear` |
 
