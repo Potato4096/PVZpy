@@ -53,6 +53,14 @@
     "placeholder": "战斗场景（P2 起填充）",
     "back_hint": "ESC 返回菜单"
   },
+  "debug": {
+    "title": "调试面板（F1 关闭）",
+    "rates": "FPS {fps:.1f} | TPS {tps:.1f}（目标 {target}）",
+    "cost": "耗时 {total:.2f}ms（逻辑 {logic:.2f} / 绘制 {draw:.2f}）",
+    "scene": "场景 {name} | 深度 {depth}",
+    "entities": "实体 {count}",
+    "misc": "帧 {frames} / 步 {ticks} | {renderer} | {locale}"
+  },
   "plants": {
     "peashooter": "豌豆射手",
     "sunflower": "向日葵",

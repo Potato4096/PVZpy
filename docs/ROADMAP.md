@@ -76,7 +76,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 - [x] `core/input.py`：`InputState`（鼠标位置、按下/抬起、滚轮、按键集合）
 - [x] `core/timer.py`：`Timer` / `Cooldown` / `Ticker`（`dt` 恒为 `tick_dt`，冷却按 tick 累计）
 - [x] `core/text.py`：文本渲染 LRU 缓存 + `assets.font("pvz2", size)`
-- [ ] `core/debug.py`：F1 调试面板（fps / tps / 实体数 / 帧耗时 / 网格）
+- [x] `core/debug.py`：F1 调试面板（fps / tps / 实体数 / 帧耗时 / 网格）
 - [x] `scenes/menu_scene.py` 雏形 + 一个空白 `scenes/battle_scene.py`，验证场景切换与栈渲染（按下层仍可见的浮层渲染方式）
 
 **验收**：主菜单点「开始」进入空白战斗场景，ESC 返回菜单；菜单 BGM 能淡出、战斗能切曲；

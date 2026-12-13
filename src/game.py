@@ -42,6 +42,7 @@ from src.core.assets import AssetManager
 from src.core.audio import AudioManager
 from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
+from src.core.debug import DebugOverlay
 from src.core.events import EventBus
 from src.core.i18n import I18n, get_i18n, tr
 from src.core.input import InputState
@@ -123,6 +124,7 @@ class Game:
         self.input = InputState()
         self.text = TextRenderer()
         self.scenes = SceneManager(self)
+        self.debug = DebugOverlay(self)
         self._ui_fonts: dict[int, pygame.font.Font] = {}
 
         # --- 运行参数（先给默认值，_apply_constants 后才是配置文件里的值）---
@@ -160,6 +162,9 @@ class Game:
         self._tick_meter = _RateMeter()
         self._last_time: float = 0.0
         self._start_time: float = 0.0
+        #: 最近一帧各阶段耗时（毫秒），给调试面板看
+        self.update_ms: float = 0.0
+        self.draw_ms: float = 0.0
 
         # --- 运行期对象 ---
         self.configs: ConfigManager
@@ -450,6 +455,9 @@ class Game:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
                 self._toggle_language()
                 continue
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F1:
+                self.debug.toggle()
+                continue
             # 没有场景时（启动失败等）至少留一条 ESC 退出的兜底
             if (
                 event.type == pygame.KEYDOWN
@@ -485,6 +493,7 @@ class Game:
         # 单帧时长封顶：切后台、拖窗口、加载造成的长间隔不该被完整补帧
         clamped = min(max(frame_dt, 0.0), self.max_frame_time)
         self._accumulator += clamped
+        started = time.perf_counter()
 
         ticks = 0
         while self._accumulator >= self.tick_dt:
@@ -517,6 +526,7 @@ class Game:
 
         # tps 按真实时间统计：ticks=0 也会推进时间，显示值会随之下降
         self._tick_meter.add(ticks, frame_dt)
+        self.update_ms = (time.perf_counter() - started) * 1000.0
 
     # ------------------------------------------------------------- 步骤 3
     def draw(self) -> None:
@@ -531,6 +541,7 @@ class Game:
         renderer = self.renderer
         if renderer is None:
             return
+        started = time.perf_counter()
         self.frame_count += 1
         surface = renderer.surface
         surface.fill(self.background)
@@ -539,8 +550,10 @@ class Game:
         self.scenes.apply()
         self.scenes.draw(surface)
         self._draw_hud(surface)
+        self.debug.draw(surface)
 
         renderer.present()
+        self.draw_ms = (time.perf_counter() - started) * 1000.0
 
     def _draw_hud(self, surface: pygame.Surface) -> None:
         """最上层的常驻信息：右上角帧率、左下角构建信息。
@@ -620,6 +633,16 @@ class Game:
         if self.tick_dt <= 0.0:
             return 0.0
         return min(self._accumulator / self.tick_dt, 1.0)
+
+    @property
+    def measured_fps(self) -> float:
+        """实测渲染帧率，供调试面板显示。"""
+        return self._render_meter.value
+
+    @property
+    def measured_tps(self) -> float:
+        """实测逻辑帧率，供调试面板显示。"""
+        return self._tick_meter.value
 
     def __repr__(self) -> str:
         return (

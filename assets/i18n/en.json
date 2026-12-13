@@ -53,6 +53,14 @@
     "placeholder": "Battle scene (filled from P2)",
     "back_hint": "ESC back to menu"
   },
+  "debug": {
+    "title": "debug (F1 to close)",
+    "rates": "FPS {fps:.1f} | TPS {tps:.1f} (target {target})",
+    "cost": "{total:.2f}ms (logic {logic:.2f} / draw {draw:.2f})",
+    "scene": "scene {name} | depth {depth}",
+    "entities": "entities {count}",
+    "misc": "frames {frames} / ticks {ticks} | {renderer} | {locale}"
+  },
   "plants": {
     "peashooter": "Peashooter",
     "sunflower": "Sunflower",

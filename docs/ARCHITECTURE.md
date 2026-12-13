@@ -118,6 +118,7 @@ PVZpy/
 │   ├── test_text.py              # ✅ 缓存命中、LRU 淘汰、anchor 定位
 │   ├── test_animation.py         # ✅ 窗口切分、多段叠加、循环/单次/回调、hold、speed
 │   ├── test_scene.py             # ✅ 延迟应用、生命周期钩子、事件下传、只更新栈顶、退订
+│   ├── test_debug.py             # ✅ 开关、内容行、无场景兜底、隐藏时不绘制
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -142,7 +143,7 @@ PVZpy/
     │   ├── input.py              # ✅ InputState：按键/鼠标跨帧暂存，按逻辑步消费边沿
     │   ├── timer.py              # ✅ Timer / Cooldown / Ticker：只吃 dt，与真实时钟无关
     │   ├── text.py               # ✅ TextRenderer：文本 LRU 缓存、按 anchor 绘制
-    │   └── debug.py              # 🚧 F1 调试面板：fps / tps / 实体数 / 网格
+    │   └── debug.py              # ✅ DebugOverlay：F1 面板，fps/tps/耗时/场景/实体数
     ├── scenes/                   # 🚧 menu_scene（菜单）、battle_scene（P1 雏形）；其余 ⏳
     ├── entities/                 # ⏳ 全部：plant / zombie / projectile / sun / lawnmower / effect
     ├── world/                    # ⏳ 全部：battle / lawn / wave_manager / sun_manager / collision / level
@@ -771,7 +772,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 158 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 164 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -787,6 +788,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_audio.py` | 三层音量相乘与夹取、静音可恢复、同音效去抖窗口、`fade_ms` 切曲挂起与 `update` 落地、无 mixer 全 no-op |
 | `test_text.py` | 同文同参返回同一 Surface、颜色/文本变化各自缓存、`size` 与渲染结果一致、`anchor` 定位、LRU 淘汰顺序 |
+| `test_debug.py` | 开关与 `show`、6 行内容取自 Game 统计、无当前场景时的兜底、隐藏时不改变像素 |
 | `test_scene.py` | `push/pop/replace` 延迟到 `apply`、`on_pause/on_resume` 配对、`replace` 不抖动下层、事件从栈顶向下传递、只更新栈顶、`on_exit` 自动退订、空栈 `pop`、自压自的上限 |
 | `test_animation.py` | 时间轴窗口切分（PeaShooter 5 段）、越界夹取、叠加后身体与头同时存在、射击层覆盖头部但不动身体、单次播完回调/`hold` 停帧/`speed` 倍速 |
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
