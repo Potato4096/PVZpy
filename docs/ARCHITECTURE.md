@@ -12,7 +12,7 @@
 | 渲染库 | **pygame-ce 2.5.8**（`import pygame`） | Python 3.14 有 cp314 轮子；社区维护版，性能与 API 兼容 pygame 2.x |
 | 运行基线 | 固定窗口 **800×600**（PVZ 原版比例），不做缩放层 | 坐标即像素，省掉一层换算；窗口固定，UI 不会因缩放走样 |
 | 渲染后端 | 字符串选择 `software` / `opengl`，统一 `Renderer` 接口 | 一套绘制代码跑多个后端，后续加 `vulkan` 只增一个类 |
-| 时间模型 | 逻辑固定 **60 Hz**（`constants.json` 的 `time.logic_fps`），渲染帧率**不设上限** | 逻辑结果与硬件/帧率无关；掉帧只丢画面不丢时间，可复现、可回放 |
+| 时间模型 | 逻辑固定 **30 tps**（`constants.json` 的 `time.tps`），渲染 fps **不设上限** | 逻辑结果与硬件/帧率无关；掉帧只丢画面不丢时间，可复现、可回放 |
 | 实体模型 | 轻量继承层次（非 ECS） | 实体类型有限（植物/僵尸/投射物/掉落物），继承 + 组合足够，ECS 属过度设计 |
 | 配置驱动 | JSON（`configs/*.json`）→ `Config` 对象 | 调数值不改代码；一个文件对应一个 `Config`，`ConfigManager` 全量加载 |
 | 解耦 | 同步事件总线（`EventBus`） | 僵尸死亡 → 掉阳光/加进度/播特效，无需互相持有引用 |
@@ -77,7 +77,7 @@ PVZpy/
 │   ├── bgm/                 # 同上
 │   └── fonts/               # 同上，实际字体在 images/fonts
 ├── configs/                 # 配置目录：一个 json = 一个 Config 对象
-│   ├── constants.json       # 运行常量（窗口 / 逻辑帧率 / 草坪网格），启动时读取
+│   ├── constants.json       # 运行常量（窗口 / tps / 草坪网格），启动时读取
 │   ├── settings.json        # 用户偏好（音量 / 显示），运行期可写回
 │   ├── plants.json          # 植物数值表
 │   ├── zombies.json         # 僵尸数值表
@@ -154,31 +154,33 @@ PVZpy/
 
 ## 4. 运行时数据流
 
-### 4.1 主循环（逻辑帧与渲染帧解耦）
+### 4.1 主循环（tps 与 fps 解耦）
 
 逻辑以固定步长推进，渲染不限帧率。两者用累加器衔接，**逻辑结果与机器性能无关**：
 
 ```
 Game.run()
  └─ while running:
-      frame_dt = perf_counter() - last            # 实测帧间隔，不做帧率限制
+      frame_dt = perf_counter() - last            # 实测帧间隔，fps 不做任何限制
       handle_event()                              # 步骤 1：QUIT / ESC，其余丢弃（P1 起交场景栈）
-      update(frame_dt)                            # 步骤 2：累加 → 按 logic_dt 补 0..N 个逻辑步
+      update(frame_dt)                            # 步骤 2：累加 → 按 tick_dt 补 0..N 个逻辑步
        ├─ accumulator += min(frame_dt, max_frame_time)
-       ├─ while accumulator >= logic_dt: 各管理器 update(logic_dt)
+       ├─ while accumulator >= tick_dt: 各管理器 update(tick_dt)
        └─ 单帧最多补 max_updates_per_frame 步，超出丢弃积压并告警
       draw()                                      # 步骤 3：每帧必画 → renderer.present()
 ```
+
+两个词不要混用：**tps** 是逻辑步频率（`time.tps`，默认 30），**fps** 是渲染帧频率（不设上限）。
 
 由此产生两种正常情形，都不需要特判：
 
 | 情形 | 表现 |
 | --- | --- |
-| 渲染快于逻辑（高刷屏 / 轻负载） | 一帧推进 **0 个**逻辑步，`interpolation_alpha` 连续变化，画面仍平滑 |
-| 渲染慢于逻辑（掉帧 / 切后台回来） | 一帧补多个逻辑步；超过上限则丢弃整步积压，只保留亚步长余量 |
+| fps 高于 tps（高刷屏 / 轻负载） | 一帧推进 **0 个**逻辑步，`interpolation_alpha` 连续变化，画面仍平滑 |
+| fps 低于 tps（掉帧 / 切后台回来） | 一帧补多个逻辑步；超过上限则丢弃整步积压，只保留亚步长余量 |
 
-`interpolation_alpha = accumulator / logic_dt ∈ [0, 1)` 是渲染插值用的系数：
-实体保存上一逻辑帧与当前逻辑帧的位置，绘制时按 alpha 插值，即可在 60 Hz 逻辑下得到任意帧率的平滑运动。
+`interpolation_alpha = accumulator / tick_dt ∈ [0, 1)` 是渲染插值用的系数：
+实体保存上一逻辑步与当前逻辑步的位置，绘制时按 alpha 插值，即可在 30 tps 下得到任意 fps 的平滑运动。
 
 > 未用「可变 dt」：可变步长会让物理/冷却/波次的结果随帧率漂移，也让回放与无头测试不可复现。
 
@@ -393,7 +395,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 
 ## 9. 性能与可测试性
 
-**性能预算**：逻辑 60 Hz 下，峰值约 120 僵尸 + 40 植物 + 60 投射物；渲染帧率不设上限，只要每帧耗时 < 16.7 ms 就不会因掉帧触发补帧。
+**性能预算**：30 tps 下，峰值约 120 僵尸 + 40 植物 + 60 投射物；渲染 fps 不设上限，只要每帧耗时 < 33.3 ms 就不会因掉帧触发补帧。
 
 - 精灵表首次加载后缓存并按需 `convert_alpha()`；缩放后的帧另行缓存，不每帧 `transform.scale`。
 - 文本用 LRU 缓存（`core/text.py`），阳光数变化才重渲染。

@@ -26,8 +26,8 @@ def game() -> Game:
 
 def test_game_reads_constants(game: Game) -> None:
     assert (game.width, game.height) == (800, 600)
-    assert game.logic_fps == 60
-    assert game.logic_dt == pytest.approx(1 / 60)
+    assert game.tps == 30
+    assert game.tick_dt == pytest.approx(1 / 30)
     assert game.background == (22, 24, 26)
     assert game.screen is not None
     assert game.screen.get_size() == (800, 600)

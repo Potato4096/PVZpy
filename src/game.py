@@ -8,9 +8,13 @@
 
 主循环由三个明确步骤组成：``handle_event → update → draw``。
 
-**逻辑帧与渲染帧完全解耦**：逻辑以固定步长 ``logic_dt``（来自
-``constants.json`` 的 ``time.logic_fps``）推进，渲染帧率不做任何限制，
-能画多快就画多快。两者之间用累加器衔接：
+**逻辑帧（tps）与渲染帧（fps）完全解耦**：
+
+- ``tps``：每秒逻辑步数，来自 ``constants.json`` 的 ``time.tps``，默认 30。
+  逻辑只以固定步长 ``tick_dt`` 推进，与这一帧实际花了多久无关。
+- ``fps``：每秒渲染帧数，**不设上限**，能画多快就画多快。
+
+两者之间用累加器衔接：
 
 - 一次 ``update`` 可能**推进 0 步**（渲染快于逻辑，常见于高刷屏）
 - 也可能**推进多步**（渲染掉帧，用积压时间补上）
@@ -52,7 +56,7 @@ log = get_logger(__name__)
 DEFAULT_WIDTH: Final = 800
 DEFAULT_HEIGHT: Final = 600
 DEFAULT_BACKGROUND: Final = (22, 24, 26)
-DEFAULT_LOGIC_FPS: Final = 60
+DEFAULT_TPS: Final = 30
 DEFAULT_MAX_FRAME_TIME: Final = 0.25
 DEFAULT_MAX_UPDATES: Final = 5
 _TEXT_COLOR: Final = (190, 194, 198)
@@ -63,7 +67,7 @@ class _RateMeter:
 
     渲染帧率不设上限后，``Clock.get_fps()`` 这类按固定 tick 采样的接口就不合适了，
     这里直接按真实帧间隔累计，每个窗口结束时刷新 ``value``。
-    逻辑帧率复用同一实现：一次 :meth:`add` 可以把 N 个逻辑步算进同一段真实时间。
+    逻辑帧率（tps）复用同一实现：一次 :meth:`add` 可以把 N 个逻辑步算进同一段真实时间。
     """
 
     __slots__ = ("_count", "_elapsed", "_span", "value")
@@ -107,9 +111,9 @@ class Game:
         self.width: int = DEFAULT_WIDTH
         self.height: int = DEFAULT_HEIGHT
 
-        # 逻辑时钟：固定步长，与渲染无关
-        self.logic_fps: int = DEFAULT_LOGIC_FPS
-        self.logic_dt: float = 1.0 / DEFAULT_LOGIC_FPS
+        # 逻辑时钟：固定步长（tps），与渲染帧率无关
+        self.tps: int = DEFAULT_TPS
+        self.tick_dt: float = 1.0 / DEFAULT_TPS
         #: 单帧真实时长上限，超过就丢弃（拖动窗口/断点后不补几十帧）
         self.max_frame_time: float = DEFAULT_MAX_FRAME_TIME
         #: 单次 update 最多补多少个逻辑步，防止追帧雪崩
@@ -129,10 +133,10 @@ class Game:
         self.renderer_name: str = DEFAULT_RENDERER
 
         # --- 统计 ---
-        self.frame_count: int = 0  # 渲染帧计数
-        self.logic_ticks: int = 0  # 逻辑步计数（可用于确定性回放/校验）
+        self.frame_count: int = 0  # 渲染帧计数（fps）
+        self.tick_count: int = 0  # 逻辑步计数（tps，可用于确定性回放/校验）
         self._render_meter = _RateMeter()
-        self._logic_meter = _RateMeter()
+        self._tick_meter = _RateMeter()
         self._last_time: float = 0.0
         self._start_time: float = 0.0
 
@@ -150,11 +154,11 @@ class Game:
         self._init_display()
 
         log.info(
-            "game ready (%dx%d | logic %d Hz @ %.4fs | render unlimited | renderer=%s)",
+            "game ready (%dx%d | tps=%d @ %.4fs | fps unlimited | renderer=%s)",
             self.width,
             self.height,
-            self.logic_fps,
-            self.logic_dt,
+            self.tps,
+            self.tick_dt,
             self.renderer_name,
         )
 
@@ -196,17 +200,17 @@ class Game:
         self.centered = constants.get_bool("window.centered", True)
         self.vsync = constants.get_bool("window.vsync", False)
 
-        # ---- 逻辑时钟：唯一的「帧率」，渲染不受它约束 ----
-        self.logic_fps = constants.require_int("time.logic_fps")
-        if self.logic_fps <= 0:
-            raise ConfigError(f"time.logic_fps must be positive, got {self.logic_fps}")
-        self.logic_dt = 1.0 / self.logic_fps
+        # ---- 逻辑时钟：唯一的固定步长，渲染 fps 不受它约束 ----
+        self.tps = constants.require_int("time.tps")
+        if self.tps <= 0:
+            raise ConfigError(f"time.tps must be positive, got {self.tps}")
+        self.tick_dt = 1.0 / self.tps
 
         self.max_frame_time = constants.get_float("time.max_frame_time", DEFAULT_MAX_FRAME_TIME)
-        if self.max_frame_time < self.logic_dt:
+        if self.max_frame_time < self.tick_dt:
             raise ConfigError(
-                f"time.max_frame_time ({self.max_frame_time}) must be >= one logic step "
-                f"({self.logic_dt:.4f})"
+                f"time.max_frame_time ({self.max_frame_time}) must be >= one logic tick "
+                f"({self.tick_dt:.4f})"
             )
 
         self.max_updates_per_frame = constants.get_int(
@@ -230,12 +234,12 @@ class Game:
             self.requested_renderer = settings.get_str("display.renderer", DEFAULT_RENDERER)
 
         log.info(
-            "constants applied: %dx%d | logic_fps=%d (dt=%.4fs) | max_frame_time=%.3fs "
+            "constants applied: %dx%d | tps=%d (dt=%.4fs) | max_frame_time=%.3fs "
             "| max_updates=%d | renderer=%s",
             self.width,
             self.height,
-            self.logic_fps,
-            self.logic_dt,
+            self.tps,
+            self.tick_dt,
             self.max_frame_time,
             self.max_updates_per_frame,
             self.requested_renderer,
@@ -343,12 +347,12 @@ class Game:
             elapsed = max(time.perf_counter() - self._start_time, 1e-6)
             log.info("main loop stopped")
             log.info(
-                "ran %d frames / %d logic ticks in %.2fs (%.1f fps avg, %.1f logic Hz avg)",
+                "ran %d frames / %d ticks in %.2fs (%.1f fps avg, %.1f tps avg)",
                 self.frame_count,
-                self.logic_ticks,
+                self.tick_count,
                 elapsed,
                 self.frame_count / elapsed,
-                self.logic_ticks / elapsed,
+                self.tick_count / elapsed,
             )
 
     def reset_clock(self) -> None:
@@ -357,7 +361,7 @@ class Game:
         self._start_time = self._last_time
         self._accumulator = 0.0
         self._render_meter.reset()
-        self._logic_meter.reset()
+        self._tick_meter.reset()
 
     # ------------------------------------------------------------- 步骤 1
     def handle_event(self) -> None:
@@ -374,39 +378,39 @@ class Game:
     def update(self, frame_dt: float) -> None:
         """把真实时间换成固定步长的逻辑帧（累加器 + 补帧）。
 
-        这是「渲染帧率与逻辑帧率解耦」的核心：逻辑永远以 ``logic_dt`` 为步长，
+        这是「fps 与 tps 解耦」的核心：逻辑永远以 ``tick_dt`` 为步长，
         与这一帧实际花了多久无关。
         """
         # 单帧时长封顶：切后台、拖窗口、加载造成的长间隔不该被完整补帧
         clamped = min(max(frame_dt, 0.0), self.max_frame_time)
         self._accumulator += clamped
 
-        steps = 0
-        while self._accumulator >= self.logic_dt:
-            self._accumulator -= self.logic_dt
+        ticks = 0
+        while self._accumulator >= self.tick_dt:
+            self._accumulator -= self.tick_dt
             for manager in self._managers:
                 if manager.started:
-                    manager.update(self.logic_dt)
-            self.logic_ticks += 1
-            steps += 1
+                    manager.update(self.tick_dt)
+            self.tick_count += 1
+            ticks += 1
 
-            if steps >= self.max_updates_per_frame:
+            if ticks >= self.max_updates_per_frame:
                 # 追不上：丢掉整步积压，只保留亚步长余量，避免越补越慢的雪崩
-                self._accumulator %= self.logic_dt
+                self._accumulator %= self.tick_dt
                 if not self._lag_warned:
                     self._lag_warned = True
                     log.warning(
-                        "logic fell behind: capped at %d update(s) in one frame "
+                        "logic fell behind: capped at %d tick(s) in one frame "
                         "(%.1f ms), dropping backlog",
-                        steps,
+                        ticks,
                         frame_dt * 1000.0,
                     )
                 break
         else:
             self._lag_warned = False
 
-        # 逻辑帧率按真实时间统计：steps=0 也会推进时间，显示值会随之下降
-        self._logic_meter.add(steps, frame_dt)
+        # tps 按真实时间统计：ticks=0 也会推进时间，显示值会随之下降
+        self._tick_meter.add(ticks, frame_dt)
 
     # ------------------------------------------------------------- 步骤 3
     def draw(self) -> None:
@@ -429,7 +433,7 @@ class Game:
             if self.show_fps:
                 text = (
                     f"{self._render_meter.value:5.1f} FPS"
-                    f"  |  logic {self._logic_meter.value:4.1f} Hz"
+                    f"  |  {self._tick_meter.value:4.1f} TPS"
                 )
                 label = self._hud_font.render(text, True, _TEXT_COLOR)
                 surface.blit(label, (self.width - label.get_width() - 10, 8))
@@ -473,17 +477,17 @@ class Game:
 
     @property
     def interpolation_alpha(self) -> float:
-        """当前渲染时刻在两个逻辑帧之间的位置，范围 [0, 1)。
+        """当前渲染时刻在两个逻辑步之间的位置，范围 [0, 1)。
 
-        渲染一帧时用它做位置插值，就能在逻辑 60 Hz 下得到任意帧率的平滑动画。
+        渲染一帧时用它做位置插值，就能在 30 tps 逻辑下得到任意 fps 的平滑动画。
         """
-        if self.logic_dt <= 0.0:
+        if self.tick_dt <= 0.0:
             return 0.0
-        return min(self._accumulator / self.logic_dt, 1.0)
+        return min(self._accumulator / self.tick_dt, 1.0)
 
     def __repr__(self) -> str:
         return (
             f"<Game {self.app_name} {self.version} {self.width}x{self.height} "
-            f"logic={self.logic_fps}Hz renderer={self.renderer_name} "
+            f"tps={self.tps} renderer={self.renderer_name} "
             f"managers={[m.name for m in self._managers]}>"
         )
