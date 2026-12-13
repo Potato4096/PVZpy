@@ -28,7 +28,8 @@
     "level_select": "Select Level",
     "settings": "Settings",
     "help": "Help",
-    "quit": "Quit"
+    "quit": "Quit",
+    "settings_hint": "The real settings panel arrives in P7: volume, fullscreen and renderer."
   },
   "settings": {
     "title": "Settings",

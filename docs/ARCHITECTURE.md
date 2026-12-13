@@ -119,6 +119,7 @@ PVZpy/
 │   ├── test_animation.py         # ✅ 窗口切分、多段叠加、循环/单次/回调、hold、speed
 │   ├── test_scene.py             # ✅ 延迟应用、生命周期钩子、事件下传、只更新栈顶、退订
 │   ├── test_debug.py             # ✅ 开关、内容行、无场景兜底、隐藏时不绘制
+│   ├── test_widgets.py           # ✅ 断行、按钮点击、容器布局、对话框模态、吐司队列
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -147,7 +148,7 @@ PVZpy/
     ├── scenes/                   # 🚧 menu_scene（菜单）、battle_scene（P1 雏形）；其余 ⏳
     ├── entities/                 # ⏳ 全部：plant / zombie / projectile / sun / lawnmower / effect
     ├── world/                    # ⏳ 全部：battle / lawn / wave_manager / sun_manager / collision / level
-    ├── ui/                       # ⏳ 全部：widgets / seed_bank / hud / cursor
+    ├── ui/                       # 🚧 widgets（按钮/标签/面板/对话框/吐司）；seed_bank/hud/cursor ⏳
     ├── defs/                     # ⏳ schema / loader / registry
     └── save/                     # ⏳ profile
 ```
@@ -756,6 +757,21 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 事件名用 `domain:action`：`zombie:died`、`sun:collected`、`wave:started`。
 - **玩家可见文本一律 `game.i18n.t("a.b")`（§8.4），源码里不写死中文；日志用 `tr("log.x.y")`（§6），`main.py` 例外——它是纯英文。**
 
+**界面用 `ui/widgets`**
+- 新建界面优先用 `Panel` / `Row` + `Button` / `Label`，不要手算按钮矩形坐标。
+- 文案传字符串或 `lambda`；传 lambda 才能在切语言后自动更新（菜单就是这么做的）。
+- 控件只吃逻辑步的输入：`Button` 内部用 `InputState.mouse_clicked()`，一帧补多步也只触发一次。
+- 对话框是模态的：`Dialog.update()` 可见时恒返回 `True`，场景里先问它、再问其他控件。
+- 换皮只改 `Theme`，控件代码不动。
+
+```python
+panel = Panel(game, title="设置", width=300)
+panel.add(Button(game, lambda: game.i18n.t("menu.start"), start, size=(264, 54)))
+panel.layout(...)          # 或 center_in(screen.get_rect())
+panel.update(game.input)   # 逻辑步里调
+panel.draw(surface)
+```
+
 **代码风格**
 - 全量类型注解；纯数据用 `@dataclass(frozen=True, slots=True)`。
 - 每帧热路径（`update` / `draw`）内禁止创建 `Surface`、禁止字符串拼接渲染、禁止 `import`。
@@ -772,7 +788,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 164 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 186 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -791,6 +807,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_debug.py` | 开关与 `show`、6 行内容取自 Game 统计、无当前场景时的兜底、隐藏时不改变像素 |
 | `test_scene.py` | `push/pop/replace` 延迟到 `apply`、`on_pause/on_resume` 配对、`replace` 不抖动下层、事件从栈顶向下传递、只更新栈顶、`on_exit` 自动退订、空栈 `pop`、自压自的上限 |
 | `test_animation.py` | 时间轴窗口切分（PeaShooter 5 段）、越界夹取、叠加后身体与头同时存在、射击层覆盖头部但不动身体、单次播完回调/`hold` 停帧/`speed` 倍速 |
+| `test_widgets.py` | 像素断行、按钮点内/点外/禁用、`Panel` 垂直堆叠与宽度自适应、`Row` 水平排列、`Dialog` 居中与模态、`Toast` 过期与溢出丢最旧 |
 | `test_reanim.py` | 字段继承、动作段区间、坐标与旋转语义、`sample` 插值、**146 文件全量校验** |
 
 **无头约定**：`tests/*.py` 顶部统一

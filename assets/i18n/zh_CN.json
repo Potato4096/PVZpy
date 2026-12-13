@@ -28,7 +28,8 @@
     "level_select": "选择关卡",
     "settings": "设置",
     "help": "帮助",
-    "quit": "退出游戏"
+    "quit": "退出游戏",
+    "settings_hint": "真正的设置界面在 P7 实现：届时可调音量、全屏与渲染后端。"
   },
   "settings": {
     "title": "设置",
