@@ -99,7 +99,6 @@ def setup_logging(level: int | str = LOG_LEVEL, file_logging: bool = FILE_LOGGIN
         root.addHandler(file_handler)
 
     _configured = True
-    root.debug("logging initialised | level=%s | file_logging=%s", logging.getLevelName(root.level), file_logging)
     return root
 
 

@@ -6,11 +6,31 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
 
 from src.core.logger import get_logger, setup_logging
+
+#: 启动横幅，日志初始化后立刻打印（含行尾空格，保持图形完整）
+BANNER = (
+    " ______ ___ ___ _______                  ",
+    "|   __ \\   |   |__     |    .-----.--.--.",
+    "|    __/   |   |     __|    |  _  |  |  |",
+    "|___|   \\_____/|_______|    |   __|___  |",
+    "                            |__|  |_____|",
+)
+
+
+def log_banner(log: logging.Logger) -> None:
+    """逐行输出启动横幅。
+
+    这里必须用 ``pvzpy.*`` 下的 logger，直接写 ``logging.info`` 会落到 root logger，
+    而 root 没挂 handler，信息会被丢掉。
+    """
+    for line in BANNER:
+        log.info(line)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
     log = get_logger(__name__)
 
-    log.info("=" * 62)
+    log_banner(log)
     log.info("PVZpy starting | pid=%s | python %s", os.getpid(), sys.version.split()[0])
     log.info("project root: %s", Path.cwd())
     if argv:
