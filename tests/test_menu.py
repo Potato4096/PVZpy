@@ -12,16 +12,26 @@ from pathlib import Path
 import pygame
 import pytest
 
-from src.core.reanim import ReanimError
+from src.core.reanim import ReanimError, draw_pose
 from src.game import Game
 from src.scenes.menu_scene import (
+    CLOUD_FRAMES,
+    GRASS_FRAMES,
+    IDLE_CLIPS,
     IDLE_FRAMES,
     INTRO_FRAMES,
     SETTLED_FRAME,
     MenuScene,
+    _CLOUD_TRACKS,
 )
+from src.ui.widgets import ImageButton
 
 CONFIGS_DIR = Path("configs")
+
+
+def _span(window: tuple[int, int]) -> tuple[int, int]:
+    """闭区间帧号 → ``range`` 用的左闭右开。"""
+    return window[0], window[1] + 1
 
 
 @pytest.fixture(scope="module")
@@ -94,17 +104,34 @@ def test_settled_pose_hides_slab_tracks_from_backdrop(scene: MenuScene, game: Ga
 
 
 def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
-    """木牌既在底图里又在待机动画里，会摆出双层重影——底图必须让位。
+    """待机会重画的层不能烘进底图，否则静态那份和动的那份叠成两层。
 
-    待机那段位移只有几像素，抠不出「大偏移」这种显眼证据，但边缘会糊成双线，
-    所以直接盯「底图请求了哪些图」：木牌那三张不该出现在合成里。
+    待机有三组动画（木牌晃、草摆、云飘），底图必须给它们全部让位；
+    花没有待机动画，正好留在底图里当静物。
     """
-    assert scene._idle_tracks == {"woodsign1", "woodsign2", "woodsign3"}
+    assert scene._idle_tracks == {
+        "woodsign1",
+        "woodsign2",
+        "woodsign3",
+        "leaf1",
+        "leaf2",
+        "leaf22",
+        "leaf3",
+        "leaf4",
+        "leaf5",
+        "leaf_SelectorScreen_Leaves",
+        "Cloud1",
+        "Cloud2",
+        "Cloud4",
+        "Cloud5",
+        "Cloud6",
+        "Cloud7",
+    }
     requested: list[str] = []
     original = scene._image
 
     def spy(key: str):
-        requested.append(key)
+        requested.append(key.upper())
         return original(key)
 
     scene._image = spy  # type: ignore[method-assign]
@@ -113,20 +140,57 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     finally:
         scene._image = original  # type: ignore[method-assign]
     assert requested  # 底图确实在取图，不是空跑
-    assert not [key for key in requested if "WOODSIGN" in key.upper()]
+    for keyword in ("WOODSIGN", "LEAF", "CLOUD"):
+        assert not [key for key in requested if keyword in key], keyword
+    # 花是静物，底图里得有
+    assert [key for key in requested if "FLOWER" in key]
 
 
-def test_player_name_follows_sign_sway(scene: MenuScene) -> None:
-    """名字画在牌子凹槽里，牌一晃字不能留在原地。"""
-    skip_intro(scene, scene.game)
-    seen: set[tuple[int, int]] = set()
-    for _ in range(120):
-        scene.update(1 / 60)
-        dx, dy = scene._name_shift()
-        seen.add((round(dx), round(dy)))
-    assert len(seen) > 1  # 名字的位置跟着木牌在动
-    # 摆幅就几像素：跑偏说明取错了轨道
-    assert all(abs(dx) <= 6 and abs(dy) <= 6 for dx, dy in seen)
+def test_idle_tracks_exclude_flowers(scene: MenuScene) -> None:
+    assert not [name for name in scene._idle_tracks if name.startswith("flower")]
+
+
+def _cloud_pixels(scene: MenuScene, frame: int, size: tuple[int, int]) -> int:
+    """这一帧有多少个云像素落在屏幕里（画到纯黑底上数非黑点）。"""
+    assert scene._anim is not None
+    canvas = pygame.Surface(size)
+    canvas.fill((0, 0, 0))
+    items = [item for item in scene._anim.pose(frame) if item.track in _CLOUD_TRACKS]
+    draw_pose(canvas, items, (0, 0), scene._image)
+    black = pygame.mask.from_threshold(canvas, (0, 0, 0), (16, 16, 16, 255))
+    return size[0] * size[1] - black.count()
+
+
+def test_clouds_loop_seamlessly(scene: MenuScene, game: Game) -> None:
+    """云整串循环：开头第一朵刚从右上角露头，结尾最后一朵已经飘出左下。
+
+    两端几乎都在屏幕外，所以接缝看不见——**单独循环某一朵**才会让云在半空瞬移
+    （Cloud7 的起点就在屏幕里）。
+    """
+    size = game.screen.get_size()
+    start, end = CLOUD_FRAMES
+    assert _cloud_pixels(scene, start, size) < 3000
+    assert _cloud_pixels(scene, end, size) < 3000
+    # 中间要真的有一朵云横在那里，不能整段都是空的
+    assert _cloud_pixels(scene, (start + end) // 2, size) > 5000
+
+
+def test_grass_sways(scene: MenuScene) -> None:
+    """草在待机时真的在摆——不是把静态图重复贴了 25 遍。"""
+    assert scene._anim is not None
+    leaf = scene._anim.require_track("leaf1")
+    left = {round(leaf.frames[i].x, 2) for i in range(*_span(GRASS_FRAMES))}
+    assert len(left) > 3
+
+
+def test_clouds_drift_across_the_sky(scene: MenuScene) -> None:
+    """云段里同一朵云的 x 要单调往左走，别原地抖动。"""
+    assert scene._anim is not None
+    cloud = scene._anim.require_track("Cloud1")
+    xs = [cloud.frames[i].x for i in range(*_span(CLOUD_FRAMES)) if cloud.frames[i].visible]
+    assert xs[0] > 800  # 从屏幕右边外面进来
+    assert xs[-1] < 0  # 从左边外面出去
+    assert all(b <= a + 1 for a, b in zip(xs, xs[1:]))
 
 
 # ==================================================================== 开场
@@ -142,7 +206,8 @@ def test_intro_plays_then_holds(scene: MenuScene, game: Game) -> None:
     assert scene.intro_running is False
     assert scene._backdrop is not None
     assert scene._player is not None
-    assert scene._player.active == ("idle",)
+    # 落位后三组待机动画同时播：木牌晃、草摆、云飘
+    assert scene._player.active == tuple(IDLE_CLIPS)
 
 
 def test_any_key_skips_intro(scene: MenuScene, game: Game) -> None:
@@ -259,6 +324,44 @@ def test_draw_both_phases(scene: MenuScene, game: Game) -> None:
     assert surface.get_at((5, 5)) != (0, 0, 0)
 
 
+def test_clouds_draw_under_the_stone_and_vases_on_top(
+    scene: MenuScene, game: Game, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """层的先后：云（天上）→ 石板 → 草/木牌（墓前）→ 花瓶。
+
+    这里只盯得住「云比草木牌先取图」——石板和花瓶是显式循环，顺序在
+    ``draw`` 里写死了；但云和草同属待机动画，很容易被一起甩到最后，
+    那样云就压到墓碑上了。
+    """
+    skip_intro(scene, game)
+    trace: list[str] = []
+
+    original_image = scene._image
+
+    def image_spy(key: str):
+        trace.append(key.upper())
+        return original_image(key)
+
+    original_draw = ImageButton.draw
+
+    def draw_spy(self, surface):
+        trace.append("<slab>" if any(self is b for b in scene._buttons) else "<vase>")
+        return original_draw(self, surface)
+
+    monkeypatch.setattr(scene, "_image", image_spy)
+    monkeypatch.setattr(ImageButton, "draw", draw_spy)
+    scene.draw(pygame.Surface(game.screen.get_size()))
+
+    def first_index(prefix: str) -> int:
+        return next(i for i, entry in enumerate(trace) if entry.startswith(prefix))
+
+    cloud = first_index("IMAGE_REANIM_SELECTORSCREEN_CLOUD")
+    assert cloud < trace.index("<slab>")
+    assert trace.index("<slab>") < first_index("IMAGE_REANIM_SELECTORSCREEN_LEAF")
+    # 花瓶最后画，字才不会被石头压住一角
+    assert max(i for i, entry in enumerate(trace) if entry == "<vase>") > trace.index("<slab>")
+
+
 def test_missing_reanim_does_not_crash(game: Game, monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(self, _key):
         raise ReanimError("no reanim")
@@ -272,15 +375,3 @@ def test_missing_reanim_does_not_crash(game: Game, monkeypatch: pytest.MonkeyPat
     surface = pygame.Surface(game.screen.get_size())
     degraded.draw(surface)
     degraded.update(1 / 30)
-
-
-def test_player_name_falls_back_to_login(game: Game) -> None:
-    degraded = MenuScene(game)
-    settings = game.configs.try_get_config("settings")
-    assert settings is not None
-    settings.set("player.name", "Narrator")
-    try:
-        assert degraded._player_name() == "Narrator"
-    finally:
-        settings.set("player.name", "")
-    assert degraded._player_name() != "Narrator"

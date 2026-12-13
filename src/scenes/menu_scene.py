@@ -1,14 +1,30 @@
 """主菜单：SelectorScreen 那块墓碑。
 
 原版主菜单是**一整个 reanim**（``SelectorScreen``）：树、房子、墓碑、四块石板、
-木牌、花瓶、云都在同一份动画里，坐标已经排好。所以这里不自己摆位置，直接按
-轨道路径取图：
+木牌、花瓶、草、云都在同一份动画里，坐标已经排好。所以这里不自己摆位置，直接按
+轨道路径取图。
 
-- 第 0~40 帧：**开场**，整块版面从下方升上来落位（20fps，两秒）
-- 第 41~77 帧：**待机**，木牌在铁链上轻轻晃（首尾 y 相同，循环接缝不跳）
+这份 reanim 被切成了若干**互不重叠的动作段**，每段开头都有 ``<f>-1</f>``
+把不属于它的图层藏起来，所以同一时刻只会画出该段自己那几层：
 
-落位后石板不再动，所以把 40 帧合成成一张底图缓存起来，之后每帧只画
-「底图 + 木牌那一层」，省掉二十多次贴图。
+===========  =============  ========================================
+帧区间        层             内容
+===========  =============  ========================================
+0 ~ 40       全部           开场：整块版面从下方升上来落位（20fps，两秒）
+41 ~ 77      woodsign1-3    木牌在铁链上轻轻晃
+78 ~ 102     leaf1-5 等     墓碑脚下的草叶左右摆
+103 ~ 160    flower2        花被风吹弯（首尾差 116px，见下）
+161 ~ 178    flower3        同上
+179 ~ 197    flower1        同上
+198 ~ 705    Cloud1-7       六朵云依次从右上方斜着飘向左下
+===========  =============  ========================================
+
+取用方式：
+
+- 40 帧是**落位**那一帧，整版静止，合成成一张底图缓存起来，之后每帧只需
+  一次 blit，省掉二十多次贴图；
+- 待机时把「木牌 / 草 / 云」三组各自**并行循环**（见 :data:`IDLE_CLIPS`）。
+  每组首尾帧位置相同——云是例外，它首尾都在屏幕外，所以接缝也看不见。
 
 三处 reanim 里没有、需要自己补：
 
@@ -16,7 +32,7 @@
    底图合成时把这几个轨道路径剔掉，避免同一块石板画两遍；
 2. 三只花瓶上的「选项 / 帮助 / 退出」用素材里现成的字图（``options_button`` 等，
    悬停换 ``*_light``）——**字烘焙在图里，所以不随语言变**；
-3. 木牌上「WELCOME BACK.」下面那行是玩家名。
+3. 木牌上那行玩家名**先不做**（凹槽留空），见模块末尾说明。
 
 素材坑：副本里 ``SelectorScreen_BG_Left/Center/Right`` 是**黑底铺满**的 JPG
 （没有 alpha，直接画会把天空盖成黑的），真正带 alpha 的版本在
@@ -26,8 +42,6 @@
 
 from __future__ import annotations
 
-import getpass
-import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -35,7 +49,7 @@ import pygame
 
 from src.core.animation import ReanimPlayer
 from src.core.assets import AssetKind
-from src.core.reanim import PoseItem, ReanimError, transform_image
+from src.core.reanim import PoseItem, ReanimError, draw_pose, transform_image
 from src.core.scene import Scene
 from src.ui.widgets import Dialog, ImageButton
 
@@ -53,8 +67,25 @@ MENU_REANIM = "SelectorScreen"
 INTRO_FRAMES = (0, 40)
 #: 待机：木牌轻晃，循环播放
 IDLE_FRAMES = (41, 77)
+#: 待机：草叶左右摆
+GRASS_FRAMES = (78, 102)
+#: 待机：六朵云依次飘过。**必须整串播**——每朵的起点位置是接着上一朵的，
+#: 单独循环会让云在半空里瞬移回起点
+CLOUD_FRAMES = (198, 705)
 #: 落位后的帧号——所有静态坐标都从这一帧量
 SETTLED_FRAME = INTRO_FRAMES[1]
+
+#: 待机时**并行**循环的几组动画。三组同时播、各自计时，所以草在摆的同时
+#: 云也在飘，木牌也一直晃——这才是原版主菜单的样子。
+IDLE_CLIPS: dict[str, tuple[int, int]] = {
+    "idle": IDLE_FRAMES,
+    "grass": GRASS_FRAMES,
+    "clouds": CLOUD_FRAMES,
+}
+
+#: 花不参与待机：三段花的首尾位移 100px 上下（还被旋转了几十度），
+#: 循环回去会在半空中跳一下。宁可让它们静止在落位姿态里。
+FLOWER_FRAMES = ((103, 160), (161, 178), (179, 197))
 
 #: 黑底 JPG → 带 alpha 的 PNG（见模块注释）
 _IMAGE_ALIASES = {
@@ -122,11 +153,15 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 玩家名写在木牌第二行；名字要跟着这块牌子晃
-_NAME_TRACK = "woodsign1"
-_NAME_ANCHOR = (79, 84)
-_NAME_FONT_SIZE = 21
-_COLOR_NAME = (248, 246, 226)
+#: 云飘在天上，**先于**墓碑画；草和木牌在墓前，**后于**石板画。
+#: 云要单独拎出来，是因为它们埋在待机动画里，而待机动画整体要在石板之后画。
+_CLOUD_TRACKS = frozenset(
+    {"Cloud1", "Cloud2", "Cloud4", "Cloud5", "Cloud6", "Cloud7"}
+)
+
+#: 天空底板：一张 100×75 的小图放大 8 倍铺满（原版就这么省的）。
+#: 它得单独一层——云夹在它和树之间，盖住天空又不挡树。
+_SKY_TRACKS = frozenset({"SelectorScreen_BG"})
 
 _COLOR_FALLBACK_BG = (18, 26, 14)
 
@@ -149,6 +184,7 @@ class MenuScene(Scene):
         super().__init__(game)
         self._anim = self._load_anim()
         self._player: ReanimPlayer | None = None
+        self._sky: pygame.Surface | None = None
         self._backdrop: pygame.Surface | None = None
         self._intro_running = False
         self._buttons: list[ImageButton] = []
@@ -161,10 +197,11 @@ class MenuScene(Scene):
         if self._anim is not None:
             self._player = ReanimPlayer(
                 self._anim,
-                {"open": [INTRO_FRAMES], "idle": [IDLE_FRAMES]},
+                {"open": [INTRO_FRAMES], **{name: [win] for name, win in IDLE_CLIPS.items()}},
                 get_image=self._image,
             )
-            self._idle_tracks = self._tracks_in(IDLE_FRAMES)
+            # 待机会自己重画这些轨道，底图里必须留白（见 _compose_backdrop）
+            self._idle_tracks = self._tracks_in(*IDLE_CLIPS.values())
             self._settled = {item.track: item for item in self._anim.pose(SETTLED_FRAME)}
             self._build_slabs()
 
@@ -179,17 +216,22 @@ class MenuScene(Scene):
         except ReanimError:
             return None
 
-    def _tracks_in(self, window: tuple[int, int]) -> frozenset[str]:
-        """这段区间里会出现哪些轨道（取并集）。
+    def _tracks_in(self, *windows: tuple[int, int]) -> frozenset[str]:
+        """这些区间里会出现哪些图层轨道（取并集）。
 
         待机 clip 自己会逐帧重画这些轨道，所以底图里必须留白，
         否则烘死的静态版本会和动起来的那份叠影。
         """
         assert self._anim is not None
-        start, end = window
-        return frozenset(
-            item.track for frame in range(start, end + 1) for item in self._anim.pose(frame)
-        )
+        hit: set[str] = set()
+        for track in self._anim.tracks:
+            if track.is_action:
+                continue
+            for start, end in track.visible_ranges():
+                if any(start <= win_end and win_start <= end for win_start, win_end in windows):
+                    hit.add(track.name)
+                    break
+        return frozenset(hit)
 
     def _build_slabs(self) -> None:
         assert self._anim is not None
@@ -296,44 +338,54 @@ class MenuScene(Scene):
         if self._player is None:
             return
         self._intro_running = True
+        self._sky = None
         self._backdrop = None
         self._player.play("open", loop=False, on_end=self._finish_intro)
 
     def _finish_intro(self, _player: ReanimPlayer | None = None) -> None:
-        """开场结束（或玩家点了跳过）：换成静态底图 + 木牌待机。"""
+        """开场结束（或玩家点了跳过）：换成静态底图 + 三组待机动画一起播。"""
         if not self._intro_running:
             return
         self._intro_running = False
         if self._player is None:
             return
         self._player.stop("open")
-        self._player.play("idle", loop=True)
-        self._backdrop = self._compose_backdrop()
+        for name in IDLE_CLIPS:
+            self._player.play(name, loop=True)
+        self._sky, self._backdrop = self._compose_backdrop()
 
-    def _compose_backdrop(self) -> pygame.Surface:
-        """把落位那一帧合成成一张底图。
+    def _compose_backdrop(self) -> tuple[pygame.Surface, pygame.Surface]:
+        """把落位那一帧拆成前后两层底图。
 
-        剔掉两类轨道，它们**有人自己画**：
+        云夹在中间（原版的轨道顺序就是 天空 → 云 → 树/房子/墓碑），
+        所以天空要单独一张，否则云要么被天空盖住、要么压在树上。
+
+        两层里都剔掉「有人自己画」的轨道：
 
         - 石板：交给 :class:`ImageButton`（要悬停换图）；
-        - 待机 clip 里的轨道（三块木牌）：``idle`` 每帧会重画它们。
+        - 待机动画里的轨道（木牌、草叶、云）：那几个 clip 每帧会重画它们。
           不剔就会和底图里烘死的那一份叠在一起——木牌摆幅只有 4px，
           边缘和字会糊出双层重影。
+
+        花不在其中：它们没有待机动画，就静止在落位姿态，留在底图里正好。
         """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
-        surface = pygame.Surface(size)
-        surface.fill(_COLOR_FALLBACK_BG)
+        sky = pygame.Surface(size)
+        sky.fill(_COLOR_FALLBACK_BG)
+        near = pygame.Surface(size, pygame.SRCALPHA)
         skip = _SLAB_TRACKS | self._idle_tracks
-        items = [item for item in self._anim.pose(SETTLED_FRAME) if item.track not in skip]
-        for item in items:
+        for item in self._anim.pose(SETTLED_FRAME):
+            if item.track in skip:
+                continue
             image = self._image(item.image)
             if image is None:
                 continue
             transformed, dx, dy = transform_image(image, item.sx, item.sy, item.kx, item.alpha)
             w, h = transformed.get_size()
-            surface.blit(transformed, (item.x + dx - w / 2, item.y + dy - h / 2))
-        return surface
+            target = sky if item.track in _SKY_TRACKS else near
+            target.blit(transformed, (item.x + dx - w / 2, item.y + dy - h / 2))
+        return sky, near
 
     # ---------------------------------------------------------------- 事件
     def handle_event(self, event: pygame.event.Event) -> bool:
@@ -380,57 +432,41 @@ class MenuScene(Scene):
         if self._player is not None and self._intro_running:
             # 开场：整段动画自己画，石板也还在往上升
             self._player.draw(surface, (0, 0))
-            self._draw_player_name(surface)
+            if self._dialog is not None:
+                self._dialog.draw(surface)
+            return
+
+        if self._sky is not None:
+            surface.blit(self._sky, (0, 0))
         else:
-            if self._backdrop is not None:
-                surface.blit(self._backdrop, (0, 0))
-            else:
-                surface.fill(_COLOR_FALLBACK_BG)
-            if self._player is not None:
-                self._player.draw(surface, (0, 0))  # 只剩木牌待机那一层
-            for button in self._buttons:
-                button.draw(surface)
-            for vase in self._vases:
-                vase.draw(surface)
-            self._draw_player_name(surface)
+            surface.fill(_COLOR_FALLBACK_BG)
+
+        layers = self._player.pose() if self._player is not None else ()
+        # 云在天空之上、树和墓碑之下——原版轨道顺序就是这么排的
+        draw_pose(surface, (item for item in layers if item.track in _CLOUD_TRACKS), (0, 0), self._image)
+        if self._backdrop is not None:
+            surface.blit(self._backdrop, (0, 0))
+        # 石板：四块可点的按钮
+        for button in self._buttons:
+            button.draw(surface)
+        # 草叶和木牌是前景，压在石板前面
+        draw_pose(
+            surface,
+            (item for item in layers if item.track not in _CLOUD_TRACKS),
+            (0, 0),
+            self._image,
+        )
+        # 花瓶最后画：它上面的字是细笔画，被石头压住一角就认不出来了
+        for vase in self._vases:
+            vase.draw(surface)
 
         if self._dialog is not None:
             self._dialog.draw(surface)
 
-    def _draw_player_name(self, surface: pygame.Surface) -> None:
-        name = self._player_name()
-        if not name:
-            return
-        dx, dy = self._name_shift()
-        anchor = (round(_NAME_ANCHOR[0] + dx), round(_NAME_ANCHOR[1] + dy))
-        font = self.game.ui_font(_NAME_FONT_SIZE)
-        # 木牌是深色木纹，白字要先垫一层暗影才立得住
-        self.game.text.draw(surface, font, name, (anchor[0] + 1, anchor[1] + 1), (26, 20, 10))
-        self.game.text.draw(surface, font, name, anchor, _COLOR_NAME)
-
-    def _name_shift(self) -> tuple[float, float]:
-        """名字画在木牌的凹槽里，得跟着木牌一起晃——否则牌一荡字就在槽里滑。
-
-        位移取「当前帧的 ``woodsign1`` 减去落位帧的它」，开场那段也用得上
-        （那时整块版面还在往上升，牌子自然带着字一起走）。
-        """
-        if self._player is None:
-            return 0.0, 0.0
-        settled = self._settled.get(_NAME_TRACK)
-        current = next((item for item in self._player.pose() if item.track == _NAME_TRACK), None)
-        if settled is None or current is None:
-            return 0.0, 0.0
-        return current.x - settled.x, current.y - settled.y
-
-    def _player_name(self) -> str:
-        settings = self.game.configs.try_get_config("settings")
-        name = settings.get_str("player.name", "") if settings is not None else ""
-        if name:
-            return name
-        try:
-            return os.environ.get("USERNAME") or getpass.getuser()
-        except Exception:  # 无登录名的环境（容器 / CI）
-            return ""
+    # ---------------------------------------------------------------- 待办
+    # 木牌第一块下方的凹槽是留给玩家名的（原版写「WELCOME BACK, <name>」）。
+    # 这一版先空着：名字得跟着牌子一起晃，还要处理换名与超宽截断，
+    # 等石碑那几块石板画完再补。
 
     # ---------------------------------------------------------------- 动作
     def _on_mode(self, mode: str) -> None:
