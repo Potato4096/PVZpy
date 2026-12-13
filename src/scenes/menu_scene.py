@@ -122,7 +122,8 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 玩家名写在木牌第二行
+#: 玩家名写在木牌第二行；名字要跟着这块牌子晃
+_NAME_TRACK = "woodsign1"
 _NAME_ANCHOR = (79, 84)
 _NAME_FONT_SIZE = 21
 _COLOR_NAME = (248, 246, 226)
@@ -153,6 +154,8 @@ class MenuScene(Scene):
         self._buttons: list[ImageButton] = []
         self._vases: list[ImageButton] = []
         self._dialog: Dialog | None = None
+        self._idle_tracks: frozenset[str] = frozenset()
+        self._settled: dict[str, PoseItem] = {}
         self._info_key = "menu.minigames"
 
         if self._anim is not None:
@@ -161,6 +164,8 @@ class MenuScene(Scene):
                 {"open": [INTRO_FRAMES], "idle": [IDLE_FRAMES]},
                 get_image=self._image,
             )
+            self._idle_tracks = self._tracks_in(IDLE_FRAMES)
+            self._settled = {item.track: item for item in self._anim.pose(SETTLED_FRAME)}
             self._build_slabs()
 
         self._build_vases()
@@ -174,9 +179,21 @@ class MenuScene(Scene):
         except ReanimError:
             return None
 
+    def _tracks_in(self, window: tuple[int, int]) -> frozenset[str]:
+        """这段区间里会出现哪些轨道（取并集）。
+
+        待机 clip 自己会逐帧重画这些轨道，所以底图里必须留白，
+        否则烘死的静态版本会和动起来的那份叠影。
+        """
+        assert self._anim is not None
+        start, end = window
+        return frozenset(
+            item.track for frame in range(start, end + 1) for item in self._anim.pose(frame)
+        )
+
     def _build_slabs(self) -> None:
         assert self._anim is not None
-        settled = {item.track: item for item in self._anim.pose(SETTLED_FRAME)}
+        settled = self._settled
         for slab in _SLABS:
             item = settled.get(slab.track)
             normal = self._image(slab.normal)
@@ -294,14 +311,21 @@ class MenuScene(Scene):
         self._backdrop = self._compose_backdrop()
 
     def _compose_backdrop(self) -> pygame.Surface:
-        """把落位那一帧合成成一张底图，石板轨道剔掉（它们由按钮画）。"""
+        """把落位那一帧合成成一张底图。
+
+        剔掉两类轨道，它们**有人自己画**：
+
+        - 石板：交给 :class:`ImageButton`（要悬停换图）；
+        - 待机 clip 里的轨道（三块木牌）：``idle`` 每帧会重画它们。
+          不剔就会和底图里烘死的那一份叠在一起——木牌摆幅只有 4px，
+          边缘和字会糊出双层重影。
+        """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
         surface = pygame.Surface(size)
         surface.fill(_COLOR_FALLBACK_BG)
-        items = [
-            item for item in self._anim.pose(SETTLED_FRAME) if item.track not in _SLAB_TRACKS
-        ]
+        skip = _SLAB_TRACKS | self._idle_tracks
+        items = [item for item in self._anim.pose(SETTLED_FRAME) if item.track not in skip]
         for item in items:
             image = self._image(item.image)
             if image is None:
@@ -356,6 +380,7 @@ class MenuScene(Scene):
         if self._player is not None and self._intro_running:
             # 开场：整段动画自己画，石板也还在往上升
             self._player.draw(surface, (0, 0))
+            self._draw_player_name(surface)
         else:
             if self._backdrop is not None:
                 surface.blit(self._backdrop, (0, 0))
@@ -376,12 +401,26 @@ class MenuScene(Scene):
         name = self._player_name()
         if not name:
             return
+        dx, dy = self._name_shift()
+        anchor = (round(_NAME_ANCHOR[0] + dx), round(_NAME_ANCHOR[1] + dy))
         font = self.game.ui_font(_NAME_FONT_SIZE)
         # 木牌是深色木纹，白字要先垫一层暗影才立得住
-        self.game.text.draw(
-            surface, font, name, (_NAME_ANCHOR[0] + 1, _NAME_ANCHOR[1] + 1), (26, 20, 10)
-        )
-        self.game.text.draw(surface, font, name, _NAME_ANCHOR, _COLOR_NAME)
+        self.game.text.draw(surface, font, name, (anchor[0] + 1, anchor[1] + 1), (26, 20, 10))
+        self.game.text.draw(surface, font, name, anchor, _COLOR_NAME)
+
+    def _name_shift(self) -> tuple[float, float]:
+        """名字画在木牌的凹槽里，得跟着木牌一起晃——否则牌一荡字就在槽里滑。
+
+        位移取「当前帧的 ``woodsign1`` 减去落位帧的它」，开场那段也用得上
+        （那时整块版面还在往上升，牌子自然带着字一起走）。
+        """
+        if self._player is None:
+            return 0.0, 0.0
+        settled = self._settled.get(_NAME_TRACK)
+        current = next((item for item in self._player.pose() if item.track == _NAME_TRACK), None)
+        if settled is None or current is None:
+            return 0.0, 0.0
+        return current.x - settled.x, current.y - settled.y
 
     def _player_name(self) -> str:
         settings = self.game.configs.try_get_config("settings")

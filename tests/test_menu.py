@@ -93,6 +93,42 @@ def test_settled_pose_hides_slab_tracks_from_backdrop(scene: MenuScene, game: Ga
     assert slab_tracks <= visible  # 动画里本来有
 
 
+def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
+    """木牌既在底图里又在待机动画里，会摆出双层重影——底图必须让位。
+
+    待机那段位移只有几像素，抠不出「大偏移」这种显眼证据，但边缘会糊成双线，
+    所以直接盯「底图请求了哪些图」：木牌那三张不该出现在合成里。
+    """
+    assert scene._idle_tracks == {"woodsign1", "woodsign2", "woodsign3"}
+    requested: list[str] = []
+    original = scene._image
+
+    def spy(key: str):
+        requested.append(key)
+        return original(key)
+
+    scene._image = spy  # type: ignore[method-assign]
+    try:
+        scene._compose_backdrop()
+    finally:
+        scene._image = original  # type: ignore[method-assign]
+    assert requested  # 底图确实在取图，不是空跑
+    assert not [key for key in requested if "WOODSIGN" in key.upper()]
+
+
+def test_player_name_follows_sign_sway(scene: MenuScene) -> None:
+    """名字画在牌子凹槽里，牌一晃字不能留在原地。"""
+    skip_intro(scene, scene.game)
+    seen: set[tuple[int, int]] = set()
+    for _ in range(120):
+        scene.update(1 / 60)
+        dx, dy = scene._name_shift()
+        seen.add((round(dx), round(dy)))
+    assert len(seen) > 1  # 名字的位置跟着木牌在动
+    # 摆幅就几像素：跑偏说明取错了轨道
+    assert all(abs(dx) <= 6 and abs(dy) <= 6 for dx, dy in seen)
+
+
 # ==================================================================== 开场
 def test_intro_plays_then_holds(scene: MenuScene, game: Game) -> None:
     assert scene.intro_running is True
