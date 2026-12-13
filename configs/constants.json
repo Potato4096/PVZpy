@@ -13,9 +13,12 @@
     "vsync": false
   },
   "render": {
-    "fps": 60,
-    "dt_max": 0.0333,
     "background": [22, 24, 26]
+  },
+  "time": {
+    "logic_fps": 60,
+    "max_frame_time": 0.25,
+    "max_updates_per_frame": 5
   },
   "lawn": {
     "cols": 9,

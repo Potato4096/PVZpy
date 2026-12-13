@@ -18,7 +18,7 @@
 | **P5** | 关卡与波次 | 波次调度、进度条、胜负判定、结算 | 1-1 关卡可从开局打到通关，输赢都有结算界面 | 1.5d |
 | **P6** | 内容扩充 | 12+ 植物、8+ 僵尸、4 种场景 | 每种生物机制可用；至少 10 关可通关 | 3d |
 | **P7** | 元游戏 | 菜单、选关、暂停、设置、存档 | 进度持久化，重开游戏续上；设置生效并保存 | 2d |
-| **P8** | 打磨与发布 | 平衡、性能、音乐音效、打包 | 全程 60 FPS；PyInstaller 出单文件 exe | 1.5d |
+| **P8** | 打磨与发布 | 平衡、性能、音乐音效、打包 | 逻辑稳定 60 Hz 且渲染不掉帧；PyInstaller 出单文件 exe | 1.5d |
 
 ---
 
@@ -37,12 +37,13 @@
 - [x] `settings.json` 的 `display.renderer` 用字符串选后端（为 `vulkan` 等预留）
 - [x] `src/game.py`：`Game`（管理器启动 → 应用常量 → 选后端建窗口 → 主循环）
 - [x] 主循环拆成三步：`handle_event` / `update` / `draw`
+- [x] 逻辑帧与渲染帧解耦：`time.logic_fps` 固定步长 + 累加器补帧，渲染不设帧率上限
 - [x] `main.py`：日志初始化 → 打印横幅 → 构造 `Game` → `run()`，异常有退出码
 - [x] 建立 `assets/`、`configs/`、`saves/`、`logs/`、`tests/`、`docs/` 目录
 - [x] `tests/`：`Config` 读写往返 + 渲染后端 + 无头冒烟测试
 - [x] `README.md`：环境准备、启动命令、目录说明
 
-**验收**：`python main.py` 弹出 800×600 窗口，日志形如 `[2026-12-13 15:53:25][game][INFO] game ready (800x600 @ 60 fps, renderer=software)`，ESC 或关闭按钮退出码 0；把 `display.renderer` 改成 `opengl` 后窗口照常、日志显示 GL 版本；`pytest` 全绿。
+**验收**：`python main.py` 弹出 800×600 窗口，日志形如 `[2026-12-13 16:04:30][game][INFO] game ready (800x600 | logic 60 Hz @ 0.0167s | render unlimited | renderer=software)`，ESC 或关闭按钮退出码 0；把 `display.renderer` 改成 `opengl` 后窗口照常、日志显示 GL 版本；HUD 上渲染帧率明显高于 60 而逻辑稳定在 60 Hz；`pytest` 全绿。
 **提交**：`chore(P0): 建立工程骨架与运行基线`
 
 ---

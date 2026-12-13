@@ -18,7 +18,8 @@ def config_dir(tmp_path: Path) -> Path:
             {
                 "app": {"name": "PVZpy", "version": "0.1.0"},
                 "window": {"width": 800, "height": 600, "resizable": False},
-                "render": {"fps": 60, "dt_max": 0.0333, "background": [22, 24, 26]},
+                "render": {"background": [22, 24, 26]},
+                "time": {"logic_fps": 60, "max_frame_time": 0.25, "max_updates_per_frame": 5},
                 "waves": [{"zombies": ["basic"]}, {"zombies": ["conehead"]}],
             }
         ),
