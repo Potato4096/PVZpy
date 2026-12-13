@@ -13,7 +13,7 @@
 | 阶段 | 主题 | 核心产出 | 验收标准 | 预估 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | **P0** | 工程骨架 | 800×600 窗口、日志、配置管理器、管理器基类、渲染后端 | `python main.py` 出窗口，日志按 `[时间][模块][级别]` 打印，常量从 JSON 读出 | 0.5d | ✅ 完成 |
-| **P1** | 引擎核心 | 场景栈、资源、动画、音频、事件、输入 | 两个场景可互相切换；播放一段动画与音效；素材缺失不崩 | 2d | 🚧 进行中 |
+| **P1** | 引擎核心 | 场景栈、资源、动画、音频、事件、输入 | 两个场景可互相切换；播放一段动画与音效；素材缺失不崩 | 2d | ✅ 完成 |
 | **P2** | 战场与网格 | 草坪、背景、网格坐标、悬停高亮 | 屏幕上出现草坪，鼠标悬停格子高亮，F1 可见网格与坐标 | 1d | ⏳ |
 | **P3** | 种植与阳光 | 卡槽选择、落位、冷却、阳光经济、3 种植物 | 花费阳光种下向日葵/豌豆射手/坚果，阳光产出与消耗正确 | 1.5d | ⏳ |
 | **P4** | 僵尸与战斗 | 僵尸状态机、豌豆命中、伤害、死亡、小推车 | 僵尸走过来、啃植物、被豌豆打死；僵尸到家触发小推车 | 2d | ⏳ |
@@ -56,7 +56,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 
 ---
 
-## P1 · 引擎核心 🚧
+## P1 · 引擎核心 ✅
 
 **目标**：把「与僵尸无关的通用能力」一次做对，避免后续每个场景重复造轮子。
 
@@ -67,7 +67,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 - [x] 名字归一化：`IMAGE_REANIM_PEASHOOTER_HEAD` ↔ `PeaShooter_Head.png`，无需映射表
 - [x] `core/i18n.py`：`assets/i18n/*.json` 语言表（简中 / 繁中 / English），点号取值 + 回退链 + 运行期切换并写回 `settings.json`；日志文本同样走 `tr()`
 
-**待做**
+**其余引擎能力**
 
 - [x] `core/scene.py`：`Scene` 基类（`on_enter` / `on_exit` / `handle_event` / `update` / `draw`）+ `SceneManager` 栈式管理（push / pop / replace）
 - [x] `core/animation.py`：`ReanimPlayer` —— 多个动作段的独立帧游标、按状态切换（idle / shooting / blink）、叠加渲染、循环/单次、播完回调
@@ -76,13 +76,29 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 - [x] `core/input.py`：`InputState`（鼠标位置、按下/抬起、滚轮、按键集合）
 - [x] `core/timer.py`：`Timer` / `Cooldown` / `Ticker`（`dt` 恒为 `tick_dt`，冷却按 tick 累计）
 - [x] `core/text.py`：文本渲染 LRU 缓存 + `assets.font("pvz2", size)`
-- [x] `core/debug.py`：F1 调试面板（fps / tps / 实体数 / 帧耗时 / 网格）
+- [x] `core/debug.py`：F1 调试面板（fps / tps / 实体数 / 帧耗时；网格留到 P2）
 - [x] `ui/widgets.py`：`Widget` / `Label` / `Button` / `Panel` / `Row` / `Dialog` / `Toast` + `Theme`，菜单已改用控件搭建
 - [x] `scenes/menu_scene.py` 雏形 + 一个空白 `scenes/battle_scene.py`，验证场景切换与栈渲染（按下层仍可见的浮层渲染方式）
 
 **验收**：主菜单点「开始」进入空白战斗场景，ESC 返回菜单；菜单 BGM 能淡出、战斗能切曲；
 调试面板同时显示 fps 与 tps（tps 应稳定在 30）；素材缺失时画面出现品红占位图而不是崩溃。
-**提交**：`feat(P1): 引擎核心（场景/动画/音频/事件/输入）`
+
+**P1 验收结果**（无头实机跑通）
+
+```
+menu:   depth 1  music=mainmenu
+battle: depth 2  music=game     动画 idle + shoot 叠加
+back:   depth 1  music=mainmenu
+debug:  F1 面板 FPS/TPS/耗时/场景/实体数齐全
+```
+
+素材缺失不崩有两层保障：`AssetManager.image()` 返回品红占位图，`BattleScene` 捕获 `ReanimError`
+只画文字；`tests/test_assets.py` 覆盖前者。
+
+**提交记录**：`b243f13` i18n → `ecd3aa1` main 日志固定英文 → `e4b8e96` 事件总线 →
+`74f65ca` 计时 → `13e6955` 输入 → `8923d01` 音频 → `a5bcd45` 文本缓存 →
+`e4a4c62` reanim 播放器 → `af80d81` 场景栈 + 菜单/战斗 → `bda4637` 调试面板 →
+`0c75308` UI 控件
 
 ---
 
