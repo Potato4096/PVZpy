@@ -185,29 +185,31 @@ def test_update_clears_closed_dialog(scene: MenuScene) -> None:
     assert scene._dialog is None
 
 
-def test_vases_are_text_buttons_in_bottom_right(scene: MenuScene) -> None:
+def test_vases_are_image_buttons_in_bottom_right(scene: MenuScene) -> None:
     assert len(scene._vases) == 3
     for vase in scene._vases:
         assert vase.rect.centerx > 500 and vase.rect.centery > 450
 
 
-def test_vase_labels_follow_locale(scene: MenuScene, game: Game) -> None:
+def test_vases_use_baked_art_not_text(scene: MenuScene, game: Game) -> None:
+    """花瓶上的字是素材里的图，换语言不该有任何变化。"""
     i18n = game.i18n
     original = i18n.locale
 
-    def widths() -> list[int]:
-        for vase in scene._vases:
-            vase.relayout()
-        return [vase.rect.width for vase in scene._vases]
+    def snapshot() -> list[tuple[int, int, int, int]]:
+        return [tuple(vase.rect) for vase in scene._vases]
 
     try:
-        i18n.set_locale("en", save=False)
-        english = widths()
         i18n.set_locale("zh_CN", save=False)
-        chinese = widths()
+        chinese = snapshot()
+        i18n.set_locale("en", save=False)
+        english = snapshot()
     finally:
         i18n.set_locale(original, save=False)
-    assert english != chinese  # 「选项」比「Options」窄
+    assert chinese == english
+    # 常态图就是素材本身，尺寸必须对得上（不是现画的字）
+    for vase in scene._vases:
+        assert vase.normal.get_size() == vase.rect.size
 
 
 # ==================================================================== 绘制

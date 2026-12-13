@@ -14,12 +14,13 @@
 
 1. 石板是**动画的一部分**，所以命中判定与高亮走 :class:`ImageButton`，
    底图合成时把这几个轨道路径剔掉，避免同一块石板画两遍；
-2. 三只花瓶上的「选项 / 帮助 / 退出」原版是另外画的字，这里直接写本地化文本；
+2. 三只花瓶上的「选项 / 帮助 / 退出」用素材里现成的字图（``options_button`` 等，
+   悬停换 ``*_light``）——**字烘焙在图里，所以不随语言变**；
 3. 木牌上「WELCOME BACK.」下面那行是玩家名。
 
 素材坑：副本里 ``SelectorScreen_BG_Left/Center/Right`` 是**黑底铺满**的 JPG
 （没有 alpha，直接画会把天空盖成黑的），真正带 alpha 的版本在
-``assets/images/images/`` 下叫 ``bg_left`` / ``bg_center`` / ``bg_right``。
+``assets/images/`` 下叫 ``bg_left`` / ``bg_center`` / ``bg_right``。
 名字和 reanim 里的图片 ID 对不上，所以下面挂一张别名表。
 """
 
@@ -28,7 +29,7 @@ from __future__ import annotations
 import getpass
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 
 __all__ = ["MENU_MUSIC", "MENU_REANIM", "MenuScene"]
 
-#: 菜单 BGM（assets/images/audio/bgm 下的文件名）
+#: 菜单 BGM（assets/audio/bgm 下的文件名）
 MENU_MUSIC = "mainmenu"
 #: 菜单动画
 MENU_REANIM = "SelectorScreen"
@@ -113,15 +114,13 @@ _SLAB_TRACKS = frozenset(
     | {"SelectorScreen_Adventure_button", "SelectorScreen_Adventure_shadow"}
 )
 
-#: 花瓶上的文字按钮：(i18n 键, 文字中心)。位置按背景图上三只花瓶的瓶身量
-_VASES: tuple[tuple[str, tuple[int, int]], ...] = (
-    ("menu.options", (600, 512)),
-    ("menu.help", (674, 534)),
-    ("menu.quit", (754, 522)),
+#: 花瓶上的三张字图：(常态图, 悬停图, 左上角, 动作名)。
+#: 坐标是拿原版截图做模板匹配量出来的，误差 ≤2px；字在图里，不随语言变。
+_VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
+    ("options_button", "options_light", (565, 490), "options"),
+    ("help_button", "help_light", (647, 529), "help"),
+    ("quit_button", "quit_light", (720, 515), "quit"),
 )
-_VASE_FONT_SIZE = 24
-_COLOR_VASE = (42, 36, 26)
-_COLOR_VASE_HOVER = (142, 42, 28)
 
 #: 玩家名写在木牌第二行
 _NAME_ANCHOR = (79, 84)
@@ -140,61 +139,6 @@ def _rect_of(item: PoseItem, image: pygame.Surface) -> pygame.Rect:
     )
 
 
-class _TextButton:
-    """画在底图上的文字按钮（花瓶上的「选项 / 帮助 / 退出」）。
-
-    底图里没有这三个按钮的图，只有花瓶本身，所以常态什么都不画——
-    文字就是它唯一的可见部分，悬停时换颜色。
-    """
-
-    def __init__(
-        self,
-        game: Game,
-        key: str,
-        center: tuple[int, int],
-        on_click: Callable[[], None],
-        *,
-        font_size: int = _VASE_FONT_SIZE,
-    ) -> None:
-        self.game = game
-        self.key = key
-        self.center = center
-        self.on_click = on_click
-        self.font_size = font_size
-        self.hovered = False
-        self.rect = pygame.Rect(0, 0, 0, 0)
-        self.relayout()
-
-    def _text(self) -> str:
-        return self.game.i18n.t(self.key)
-
-    def relayout(self) -> None:
-        """文案随语言变长短，所以尺寸每次现算。"""
-        width, height = self.game.ui_font(self.font_size).size(self._text())
-        self.rect.size = (width, height)
-        self.rect.center = self.center
-
-    def update(self, input_state) -> bool:
-        self.relayout()
-        self.hovered = self.rect.collidepoint(input_state.mouse_pos)
-        if self.hovered and input_state.mouse_clicked(1):
-            self.game.audio.play_sound("buttonclick")
-            self.on_click()
-            return True
-        return False
-
-    def draw(self, surface: pygame.Surface) -> None:
-        color = _COLOR_VASE_HOVER if self.hovered else _COLOR_VASE
-        self.game.text.draw(
-            surface,
-            self.game.ui_font(self.font_size),
-            self._text(),
-            self.rect.center,
-            color,
-            anchor="center",
-        )
-
-
 class MenuScene(Scene):
     name = "menu"
     #: 整屏都是原版美术，顶部压条会切掉画面上沿，所以不画常驻 HUD（F1 仍可看数字）
@@ -207,7 +151,7 @@ class MenuScene(Scene):
         self._backdrop: pygame.Surface | None = None
         self._intro_running = False
         self._buttons: list[ImageButton] = []
-        self._vases: list[_TextButton] = []
+        self._vases: list[ImageButton] = []
         self._dialog: Dialog | None = None
         self._info_key = "menu.minigames"
 
@@ -250,12 +194,25 @@ class MenuScene(Scene):
 
     def _build_vases(self) -> None:
         handlers = {
-            "menu.options": self._open_settings,
-            "menu.help": self._open_help,
-            "menu.quit": self._open_quit,
+            "options": self._open_settings,
+            "help": self._open_help,
+            "quit": self._open_quit,
         }
-        for key, center in _VASES:
-            self._vases.append(_TextButton(self.game, key, center, handlers[key]))
+        for normal_key, hover_key, topleft, action in _VASES:
+            normal = self._image(normal_key)
+            if normal is None:
+                continue  # 缺素材就不放这个按钮，别留个点不动的空位
+            self._vases.append(
+                ImageButton(
+                    self.game,
+                    normal,
+                    self._image(hover_key),
+                    handlers[action],
+                    # 字是细笔画，笔画间全是缝：按掩膜判定会「看着在字上却点不中」
+                    alpha_hit=False,
+                )
+            )
+            self._vases[-1].rect.topleft = topleft
 
     def _build_dialogs(self) -> None:
         i18n = self.game.i18n

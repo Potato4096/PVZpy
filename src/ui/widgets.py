@@ -308,6 +308,7 @@ class ImageButton(Widget):
         *,
         click_sound: str | None = "buttonclick",
         lift: int = 0,
+        alpha_hit: bool = True,
         theme: Theme = DEFAULT_THEME,
     ) -> None:
         super().__init__(game, theme=theme)
@@ -317,10 +318,13 @@ class ImageButton(Widget):
         self.click_sound = click_sound
         #: 悬停时整体上移几个像素，模仿原版按钮「抬起来」的手感
         self.lift = lift
+        #: 命中判定是否按 alpha 掩膜。**细笔画的字图要关掉**——笔画之间全是缝，
+        #: 按掩膜判定会让鼠标停在字上却点不中
+        self.alpha_hit = alpha_hit
         self.rect.size = normal.get_size()
         self._hover = False
-        self._mask = _mask_of(normal)
-        self._hover_mask = _mask_of(self.hover) if self.hover is not normal else self._mask
+        self._mask = _mask_of(normal) if alpha_hit else None
+        self._hover_mask = _mask_of(self.hover) if alpha_hit and self.hover is not normal else self._mask
 
     @property
     def hovered(self) -> bool:
@@ -329,6 +333,8 @@ class ImageButton(Widget):
     def contains(self, pos: tuple[int, int]) -> bool:
         if not self.rect.collidepoint(pos):
             return False
+        if self._mask is None:
+            return True
         local = (pos[0] - self.rect.left, pos[1] - self.rect.top)
         return bool(self._mask.get_at(local))
 
