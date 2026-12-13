@@ -559,7 +559,12 @@ class Game:
         """最上层的常驻信息：右上角帧率、左下角构建信息。
 
         用 :class:`TextRenderer` 走缓存——这些文本每帧都一样，没必要反复光栅化。
+        全屏美术的界面（主菜单）不想要这条压条：它会把画面顶部切掉一块，
+        所以由场景用 ``hud = False`` 关掉，需要数字时按 F1。
         """
+        current = self.scenes.current
+        if current is not None and not current.hud:
+            return
         font = self._hud_font
         if font is None:
             return

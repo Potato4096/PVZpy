@@ -26,10 +26,18 @@
     "start": "Start Game",
     "continue": "Continue",
     "level_select": "Select Level",
+    "adventure": "Adventure",
+    "minigames": "Mini-Games",
+    "puzzle": "Puzzle",
+    "survival": "Survival",
+    "options": "Options",
     "settings": "Settings",
     "help": "Help",
     "quit": "Quit",
-    "settings_hint": "The real settings panel arrives in P7: volume, fullscreen and renderer."
+    "settings_hint": "The real settings panel arrives in P7: volume, fullscreen and renderer.",
+    "soon_hint": "Not built yet. Adventure first, this one comes later.",
+    "help_text": "Left click: pick a slab or a vase\nEnter: jump straight into adventure\nESC: close dialog / quit\nF1: debug panel (fps, scene, timings)\nF2: switch language",
+    "quit_confirm": "Quit the game?"
   },
   "settings": {
     "title": "Settings",

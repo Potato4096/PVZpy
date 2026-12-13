@@ -16,5 +16,8 @@
   },
   "i18n": {
     "language": "zh_CN"
+  },
+  "player": {
+    "name": ""
   }
 }

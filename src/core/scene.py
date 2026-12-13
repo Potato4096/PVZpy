@@ -41,6 +41,8 @@ class Scene:
     name: ClassVar[str] = ""
     #: 是否遮挡下层。浮层（暂停菜单）设 ``False``，让下层继续可见
     opaque: bool = True
+    #: 是否显示常驻 HUD（帧率/构建信息那条压条）。全屏美术界面设 ``False``
+    hud: bool = True
 
     def __init__(self, game: Game) -> None:
         self.game = game

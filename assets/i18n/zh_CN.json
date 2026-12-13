@@ -26,10 +26,18 @@
     "start": "开始游戏",
     "continue": "继续游戏",
     "level_select": "选择关卡",
+    "adventure": "冒险模式",
+    "minigames": "玩玩小游戏",
+    "puzzle": "解谜模式",
+    "survival": "生存模式",
+    "options": "选项",
     "settings": "设置",
     "help": "帮助",
-    "quit": "退出游戏",
-    "settings_hint": "真正的设置界面在 P7 实现：届时可调音量、全屏与渲染后端。"
+    "quit": "退出",
+    "settings_hint": "真正的设置界面在 P7 实现：届时可调音量、全屏与渲染后端。",
+    "soon_hint": "这个模式还没做。先把冒险模式做扎实，回头再补它。",
+    "help_text": "鼠标左键：选石板、点花瓶\n回车：直接开始冒险\nESC：关对话框 / 退出\nF1：调试面板（帧率、场景、耗时）\nF2：切换语言",
+    "quit_confirm": "确定要退出游戏吗？"
   },
   "settings": {
     "title": "设置",

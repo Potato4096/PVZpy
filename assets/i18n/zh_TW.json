@@ -26,10 +26,18 @@
     "start": "開始遊戲",
     "continue": "繼續遊戲",
     "level_select": "選擇關卡",
+    "adventure": "冒險模式",
+    "minigames": "玩玩小遊戲",
+    "puzzle": "解謎模式",
+    "survival": "生存模式",
+    "options": "選項",
     "settings": "設定",
     "help": "說明",
-    "quit": "離開遊戲",
-    "settings_hint": "真正的設定介面在 P7 實作：屆時可調音量、全螢幕與渲染後端。"
+    "quit": "離開",
+    "settings_hint": "真正的設定介面在 P7 實作：屆時可調音量、全螢幕與渲染後端。",
+    "soon_hint": "這個模式還沒做。先把冒險模式做紮實，回頭再補它。",
+    "help_text": "滑鼠左鍵：選石板、點花瓶\nEnter：直接開始冒險\nESC：關對話框 / 離開\nF1：除錯面板（影格率、場景、耗時）\nF2：切換語言",
+    "quit_confirm": "確定要離開遊戲嗎？"
   },
   "settings": {
     "title": "設定",
