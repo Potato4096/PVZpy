@@ -41,3 +41,5 @@ logs/
 screenshot_*.png
 *.tmp
 *.miora
+# 临时试验目录（比对截图、一次性脚本），不进货
+.tmp_*/
