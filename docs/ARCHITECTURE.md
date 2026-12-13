@@ -114,10 +114,14 @@ PVZpy/
 │   ├── test_events.py            # ✅ 派发、退订、owner 批量退订、延迟队列与重入
 │   ├── test_timer.py             # ✅ 到期只触发一次、冷却就绪语义、Ticker 补发与浮点容差
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
+│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
+│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   ├── test_timer.py             # ✅ 到期只触发一次、冷却就绪语义、Ticker 补发与浮点容差
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
+│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   ├── test_input.py             # ✅ 边沿跨帧不丢、多 tick 只消费一次、失焦清理
+│   ├── test_audio.py             # ✅ 音量分层/夹取、去抖、切曲队列、无 mixer 降级
 │   └── test_reanim.py            # ✅ 解析、继承、动作段、坐标语义、全量 146 文件校验
 └── src/
     ├── __init__.py
@@ -137,7 +141,7 @@ PVZpy/
     │   │   └── __init__.py       #    RENDERERS 注册表 + create_renderer + available_renderers
     │   ├── scene.py              # 🚧 Scene 基类 + SceneManager(栈式)
     │   ├── animation.py          # 🚧 ReanimPlayer（动作段叠加播放）；精灵表 Animation
-    │   ├── audio.py              # 🚧 AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
+    │   ├── audio.py              # ✅ AudioManager：BGM 淡出切曲、SFX 通道池与去抖、三层音量、静音
     │   ├── events.py             # ✅ EventBus：subscribe/unsubscribe/emit/defer，owner 批量退订
     │   ├── input.py              # ✅ InputState：按键/鼠标跨帧暂存，按逻辑步消费边沿
     │   ├── timer.py              # ✅ Timer / Cooldown / Ticker：只吃 dt，与真实时钟无关
@@ -164,12 +168,13 @@ main()
  ├─ setup_logging()            日志必须先于一切，否则后面的日志全丢
  ├─ 打印 BANNER（5 行 ASCII，log.info）
  └─ Game.__init__
-     ├─ _init_managers()       ConfigManager → I18n → AssetManager，逐个 startup(game)
+     ├─ _init_managers()       ConfigManager → I18n → AssetManager → AudioManager，逐个 startup(game)
      │   ├─ ConfigManager.on_startup() → load_all()  读 configs/*.json
      │   ├─ I18n.on_startup()          → 按 settings.json 的 i18n.language 载入语言表
-     │   └─ AssetManager.on_startup() → scan()       递归索引 assets/
+     │   ├─ AssetManager.on_startup() → scan()       递归索引 assets/
+     │   └─ AudioManager.on_startup() → 读 audio.* 音量（mixer 由 _init_display 起）
      ├─ _apply_constants()     取 constants.json 常量 + settings.json 偏好（窗口标题取当前语言）
-     └─ _init_display()        display.init → 可选 mixer.init → 建后端窗口 → 建 HUD 字体
+     └─ _init_display()        display.init → 可选 mixer.init → 建后端窗口 → audio.bind_mixer → 建 HUD 字体
 Game.run()
 ```
 
@@ -718,7 +723,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 - 实体列表每帧只过滤一次「死亡」并原地 `del`，不在遍历中增删。
 - 交互音效走 `pygame.mixer` 通道池，同一音效 80ms 内不重复触发。
 
-**测试（当前 110 例，`pytest` 直接跑，无需窗口）**
+**测试（当前 119 例，`pytest` 直接跑，无需窗口）**
 
 | 文件 | 覆盖 |
 | --- | --- |
@@ -734,6 +739,7 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 | `test_timer.py` | `Timer` 到期只触发一次/重开/取消/零时长、`Cooldown` 初始就绪与 `progress`、`Ticker` 大步长补发与浮点容差 |
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
 | `test_input.py` | 按键按住/边沿区分、一帧 0 步时输入不丢、一帧多步只消费一次点击、鼠标位移与滚轮、失焦清空 |
+| `test_audio.py` | 三层音量相乘与夹取、静音可恢复、同音效去抖窗口、`fade_ms` 切曲挂起与 `update` 落地、无 mixer 全 no-op |
 | `test_events.py` | 同步派发与载荷、退订幂等、owner 批量退订（`None` 不参与）、派发中退订/订阅、监听者异常不阻断、`defer`+`flush` 上限与重入链、`clear` |
 
 **无头约定**：`tests/*.py` 顶部统一

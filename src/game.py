@@ -39,6 +39,7 @@ from typing import Final
 import pygame
 
 from src.core.assets import AssetManager
+from src.core.audio import AudioManager
 from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
 from src.core.i18n import I18n, get_i18n, tr
@@ -152,6 +153,7 @@ class Game:
         self.configs: ConfigManager
         self.i18n: I18n
         self.assets: AssetManager
+        self.audio: AudioManager
         self.renderer: Renderer | None = None
         self._hud_font: pygame.font.Font | None = None
 
@@ -186,6 +188,10 @@ class Game:
         # 资源索引在 ConfigManager 之后启动：后续要读 constants.json 决定资源根目录
         self.assets = AssetManager()
         self._register_manager(self.assets)
+
+        # 音频只读配置，mixer 由 _init_display 初始化后再 bind_mixer
+        self.audio = AudioManager()
+        self._register_manager(self.audio)
 
         log.info(tr("log.game.starting_managers", count=len(self._managers)))
         for manager in self._managers:
@@ -285,6 +291,9 @@ class Game:
 
         self.renderer = self._create_renderer(self.requested_renderer)
         self.renderer_name = self.renderer.name
+
+        # mixer 到这里才就绪，音量的应用与日志交给 AudioManager 自己
+        self.audio.bind_mixer()
 
         self._init_hud_font()
 
