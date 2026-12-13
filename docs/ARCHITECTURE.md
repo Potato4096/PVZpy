@@ -65,18 +65,17 @@ PVZpy/
 ├── docs/
 │   ├── ARCHITECTURE.md      # 本文
 │   └── ROADMAP.md           # 分阶段开发计划
-├── assets/
+├── assets/                  # 原版资源：按扩展名索引，不依赖目录结构
 │   ├── images/
-│   │   ├── plants/          # 植物精灵表（横向帧）
-│   │   ├── zombies/         # 僵尸精灵表
-│   │   ├── projectiles/     # 豌豆 / 孢子 / 冰豌豆
-│   │   ├── effects/         # 爆炸 / 啃食 / 掉头 / 粒子
-│   │   ├── ui/              # 卡槽底板 / 按钮 / 阳光图标 / 进度条
-│   │   └── background/      # 前院 / 夜晚 / 泳池 / 屋顶
-│   ├── sounds/              # 音效（种植 / 射击 / 啃食 / 爆炸）
-│   ├── bgm/                 # 背景音乐
-│   ├── fonts/               # 中文字体（必须随包，避免系统缺字）
-│   └── fonts/               # 中文字体（必须随包，避免系统缺字）
+│   │   ├── reanim/          # 146 个 .reanim + 1835 张部件贴图（同一目录）
+│   │   ├── images/          # 背景 / 卡槽 / 按钮 / 铲子等整图
+│   │   ├── audio/bgm/       # 背景音乐（.ogg）
+│   │   ├── audio/sfx/       # 音效（.ogg）
+│   │   └── fonts/           # pvz2.ttf
+│   ├── data/                # 数值表与关卡数据（plants/zombies/levels，待补）
+│   ├── sounds/              # 预留规范目录（当前为空，实际音效在 images/audio）
+│   ├── bgm/                 # 同上
+│   └── fonts/               # 同上，实际字体在 images/fonts
 ├── configs/                 # 配置目录：一个 json = 一个 Config 对象
 │   ├── constants.json       # 运行常量（窗口 / 逻辑帧率 / 草坪网格），启动时读取
 │   ├── settings.json        # 用户偏好（音量 / 显示），运行期可写回
@@ -104,7 +103,8 @@ PVZpy/
     │   │   └── opengl.py    # OpenGL：离屏 Surface → 纹理 → 全屏四边形
     │   ├── scene.py         # Scene 基类（on_enter/on_exit/handle_event/update/draw）+ SceneManager(栈式)
     │   ├── entity.py        # Entity / AnimatedEntity / EntityGroup（可叠加渲染、按 layer+sort_key 排序）
-    │   ├── assets.py        # AssetManager：图片/字体/音效缓存、缺资源回退占位图、打包后路径解析
+    │   ├── assets.py        # AssetManager：递归索引 assets/，按类型懒加载缓存；缺资源回退占位图
+    │   ├── reanim.py        # reanim 解析器：关键字帧 → Reanim/Track/Frame，含动作段与绘制变换
     │   ├── animation.py     # Animation(帧序列+fps+loop) / Animator(状态切换 + 单次播放回调)
     │   ├── audio.py         # AudioManager：BGM 淡入淡出、SFX 通道池、音量、静音
     │   ├── events.py        # EventBus：subscribe/unsubscribe/publish，Event 常量枚举
@@ -339,6 +339,29 @@ Entity            pos, layer, alive, update(dt, world), draw(surface)
 ```
 
 **约定**：JSON 只放数值与资源路径，行为写在类里（`"class"` 字段交给 `registry.py` 反射实例化）；加载失败必须抛出「文件 + 键路径」的明确错误，不静默用默认值。
+
+### 7.1 动画资源（reanim）
+
+原版动画不是精灵表，而是 PopCap 的 reanim 关键帧格式（`assets/images/reanim/*.reanim`）。
+`src/core/reanim.py` 把它解析成 `Reanim → ReanimTrack → ReanimFrame`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `<x> <y>` | 图片**左上角**的落点，y 轴向下 |
+| `<sx> <sy>` | 以左上角为中心的缩放倍率 |
+| `<kx>` | 旋转角，**单位是度**，顺时针，绕左上角 |
+| `<a>` | 透明度 0~1，与图片自身 alpha 相乘 |
+| `<f>` | 图片索引，`-1` 表示本帧不画 |
+| `<i>` | 图片 ID，如 `IMAGE_REANIM_PEASHOOTER_HEAD` |
+
+三条必须记住的规则：
+
+1. **帧只写变化量**：缺省字段沿用上一帧，解析时就地接力，所以拿到的每个 `ReanimFrame` 都是完整状态。
+2. **`tracks` 顺序就是绘制顺序**：下标 0 在最底层。向日葵的花瓣轨道定义在花脸之前，顺序绘制时花瓣自然被脸挡住——这一点用真实资源比对过。
+3. **一个 reanim 串着多个动作段**：豌豆射手的 `anim_idle`（4-28）只驱动身体，`anim_head_idle`（29-53）只驱动头，`anim_shooting`（54-78）只驱动头，`anim_full_idle`（79-103）才是全身。用 `actions()` 取段，分别推进后**叠加**绘制；直接 `pose(i)` 只会拿到半个角色。
+
+资源 ID 与文件名是解耦的：`IMAGE_REANIM_PEASHOOTER_HEAD` 经 `normalize_key` 归一化成
+`peashooterhead`，与 `PeaShooter_Head.png` 命中同一索引项，因此不需要维护映射表。
 
 ---
 

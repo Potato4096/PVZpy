@@ -24,7 +24,7 @@
 | `main.py` | 唯一程序入口 |
 | `src/` | 游戏核心代码（`core` 引擎 / `scenes` 场景 / `entities` 实体 / `world` 玩法 / `ui` 界面 / `defs` 数据 / `save` 存档） |
 | `configs/` | 所有 JSON 配置：`constants.json` 运行常量、`settings.json` 用户偏好、数值表、`levels/` 关卡 |
-| `assets/` | 美术与音频资源（`images` / `sounds` / `bgm` / `fonts`） |
+| `assets/` | 原版美术与音频（`images/reanim` 动画与部件贴图、`images/images` 背景卡片、`images/audio` 音效与 BGM、`images/fonts` 字体） |
 | `logs/` | 运行日志（`FILE_LOGGING = True` 时才生成，已 gitignore） |
 | `saves/` | 本地存档（已 gitignore） |
 | `tests/` | 单元测试与无头冒烟测试 |
@@ -51,6 +51,30 @@
 
 名字写错、PyOpenGL 缺失或驱动不支持时，会自动回退到 `software` 并记一条警告，
 不会导致游戏启动失败。绘制代码只面对 `Renderer.surface`，与后端无关。
+
+## 资源与动画
+
+`AssetManager` 递归扫描 `assets/`，按扩展名归类，名字大小写/下划线/`IMAGE_REANIM_` 前缀都不敏感：
+
+```python
+game.assets.image("PeaShooter_Head")          # 也能写 IMAGE_REANIM_PEASHOOTER_HEAD
+game.assets.sound("plant")
+game.assets.music_path("mainmenu")            # 音乐只给路径，由 AudioManager 流式播放
+game.assets.font("pvz2", 20)
+game.assets.reanim("PeaShooter")              # 解析成 Reanim 对象
+```
+
+动画由 `src/core/reanim.py` 解析（原版 reanim 关键帧格式）：
+
+```python
+anim = game.assets.reanim("PeaShooter")
+anim.actions()                                # 动作段：[anim_idle 4-28, anim_head_idle 29-53, ...]
+pose = anim.pose(90)                          # 某一帧要画的图层，从底到顶
+draw_pose(surface, pose, origin, game.assets.image)   # 直接画到 surface
+```
+
+注意一个 reanim 里串着多个动作段，`anim_idle` 只管身体、`anim_head_idle` 只管头，
+要**叠加**播放；单取一帧往往只有半个角色。详见架构文档 §7.1。
 
 ## 启动方式
 

@@ -33,6 +33,7 @@ from typing import Final
 
 import pygame
 
+from src.core.assets import AssetManager
 from src.core.config import ConfigError
 from src.core.config_manager import ConfigManager
 from src.core.logger import get_logger
@@ -140,6 +141,7 @@ class Game:
 
         # --- 运行期对象 ---
         self.configs: ConfigManager
+        self.assets: AssetManager
         self.renderer: Renderer | None = None
         self._hud_font: pygame.font.Font | None = None
 
@@ -164,6 +166,10 @@ class Game:
         """按顺序注册并启动管理器。新管理器在这里加一行即可。"""
         self.configs = ConfigManager(config_dir)
         self._register_manager(self.configs)
+
+        # 资源索引在 ConfigManager 之后启动：后续要读 constants.json 决定资源根目录
+        self.assets = AssetManager()
+        self._register_manager(self.assets)
 
         log.info("starting %d manager(s)", len(self._managers))
         for manager in self._managers:

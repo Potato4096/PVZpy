@@ -53,8 +53,9 @@
 **目标**：把「与僵尸无关的通用能力」一次做对，避免后续每个场景重复造轮子。
 
 - [ ] `core/scene.py`：`Scene` 基类（`on_enter/on_exit/handle_input/update/draw`）+ `SceneManager` 栈式管理（push/pop/replace）
-- [ ] `core/assets.py`：`AssetManager.image(path)` 缓存 + `convert_alpha`；缺文件返回占位图；`asset_path()` 兼容打包后 `sys._MEIPASS`
-- [ ] `core/animation.py`：`Animation`（帧序列、fps、loop）、`Animator`（按状态切换、单次动画播完回调）
+- [x] `core/assets.py`：递归索引 `assets/`，按扩展名分 image/sound/music/font/reanim/data；懒加载 + 缓存；缺图给占位图、缺音效给 `None`、缺字体回退内置
+- [x] `core/reanim.py`：reanim 解析器（关键帧继承、图片索引、动作段、绘制变换与批量绘制），146 个动画全量验证
+- [ ] `core/animation.py`：`ReanimPlayer`（动作段叠加播放、帧推进、循环/单次、播完回调）与旧的精灵表 `Animation`
 - [ ] `core/audio.py`：`AudioManager`（BGM 播放/淡出、SFX 通道池、音量、静音、同音效去抖）
 - [ ] `core/events.py`：`EventBus` + 事件常量；订阅返回 token，场景销毁时统一退订
 - [ ] `core/input.py`：`InputState`（鼠标位置、按下/抬起、滚轮、按键集合），坐标已换算为逻辑坐标
