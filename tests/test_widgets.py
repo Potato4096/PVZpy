@@ -9,17 +9,30 @@ import pytest
 
 from src.core.input import InputState
 from src.core.text import TextRenderer
-from src.ui.widgets import Button, Dialog, Label, Panel, Row, Theme, Toast, wrap_text
+from src.ui.widgets import (
+    Button,
+    Checkbox,
+    Dialog,
+    ImageButton,
+    Label,
+    Panel,
+    Row,
+    Slider,
+    Theme,
+    Toast,
+    wrap_text,
+)
 
 
 class FakeGame:
-    """控件只用到 ui_font / text / screen / i18n 四样东西。"""
+    """控件只用到 ui_font / text / screen / i18n / audio 五样东西。"""
 
     def __init__(self, size: tuple[int, int] = (800, 600)) -> None:
         pygame.font.init()
         self.screen = pygame.Surface(size)
         self.text = TextRenderer()
         self.i18n = SimpleNamespace(locale="zh_CN")
+        self.audio = SimpleNamespace(play_sound=lambda *args, **kwargs: None)
         self._fonts: dict[int, pygame.font.Font] = {}
 
     def ui_font(self, size: int) -> pygame.font.Font:
@@ -277,3 +290,128 @@ def test_theme_defaults_are_usable() -> None:
     theme = Theme()
     assert theme.radius > 0
     assert len(theme.panel_bg) == 4
+
+
+# ============================================================== ImageButton
+def _plaque(size: tuple[int, int] = (120, 40)) -> pygame.Surface:
+    """一块中间实、四角透明的「石板」，用来测 alpha 命中。"""
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    pygame.draw.ellipse(surface, (140, 140, 160, 255), surface.get_rect())
+    return surface
+
+
+def test_image_button_hit_test_ignores_transparent_corner(game: FakeGame) -> None:
+    normal = _plaque()
+    button = ImageButton(game, normal)
+    button.move_to((100, 100))
+
+    assert button.contains((160, 120)) is True  # 石板中间
+    assert button.contains((102, 102)) is False  # 左上角透明
+    assert button.contains((5, 5)) is False  # 完全在外面
+
+
+def test_image_button_clicks_only_on_opaque_pixel(game: FakeGame) -> None:
+    hits: list[str] = []
+    button = ImageButton(game, _plaque(), on_click=lambda: hits.append("hit"))
+    button.move_to((100, 100))
+
+    state = InputState()
+    press_at(state, (102, 102))
+    assert button.update(state) is False
+    assert hits == []
+
+    state = InputState()
+    press_at(state, (160, 120))
+    assert button.update(state) is True
+    assert hits == ["hit"]
+    assert button.hovered is True
+
+
+def test_image_button_hover_swaps_image(game: FakeGame) -> None:
+    normal = _plaque()
+    hover = _plaque()
+    hover.fill((255, 0, 0, 0))
+    pygame.draw.ellipse(hover, (240, 240, 120, 255), hover.get_rect())
+    button = ImageButton(game, normal, hover)
+    button.move_to((100, 100))
+
+    surface = pygame.Surface((400, 300))
+    button.draw(surface)
+    assert surface.get_at((160, 120))[:3] == (140, 140, 160)
+
+    state = InputState()
+    press_at(state, (160, 120))
+    button.update(state)
+    button.draw(surface)
+    assert surface.get_at((160, 120))[:3] == (240, 240, 120)
+
+
+def test_image_button_disabled_does_nothing(game: FakeGame) -> None:
+    hits: list[str] = []
+    button = ImageButton(game, _plaque(), on_click=lambda: hits.append("hit"))
+    button.move_to((100, 100))
+    button.enabled = False
+
+    state = InputState()
+    press_at(state, (160, 120))
+    assert button.update(state) is False
+    assert hits == []
+    assert button.hovered is False
+
+
+# ================================================================= Slider
+def test_slider_click_jumps_and_clamps(game: FakeGame) -> None:
+    values: list[float] = []
+    slider = Slider(game, 0.5, values.append, width=200)
+    slider.move_to((100, 100))
+
+    state = InputState()
+    press_at(state, (110, slider.rect.centery))  # 最左端（含 8px 边距）
+    slider.update(state)
+    assert slider.value == pytest.approx(0.0, abs=0.05)
+    assert values  # 回调被调用
+
+
+def test_slider_drag_keeps_updating(game: FakeGame) -> None:
+    slider = Slider(game, 0.0, width=200)
+    slider.move_to((100, 100))
+    state = InputState()
+    press_at(state, (110, slider.rect.centery))
+    slider.update(state)
+
+    slider.set_value(0.75)
+    assert slider.value == pytest.approx(0.75)
+    slider.set_value(3.0)  # 夹到 1
+    assert slider.value == pytest.approx(1.0)
+
+
+def test_slider_draw_does_not_crash(game: FakeGame) -> None:
+    slider = Slider(game, 0.3, width=180)
+    slider.move_to((50, 50))
+    surface = pygame.Surface((300, 120))
+    slider.draw(surface)
+
+
+# =============================================================== Checkbox
+def test_checkbox_toggles_on_click(game: FakeGame) -> None:
+    states: list[bool] = []
+    box = Checkbox(game, on_toggle=states.append)
+    box.move_to((40, 40))
+
+    state = InputState()
+    press_at(state, box.rect.center)
+    assert box.update(state) is True
+    assert box.checked is True
+    assert states == [True]
+
+
+def test_checkbox_draw_marks_checked(game: FakeGame) -> None:
+    box = Checkbox(game, checked=False, size=24)
+    box.move_to((10, 10))
+    surface = pygame.Surface((60, 60))
+
+    empty = pygame.Surface((60, 60))
+    box.draw(surface)
+    box.checked = True
+    box.draw(surface)
+    assert surface.get_at((22, 22)) != empty.get_at((22, 22))

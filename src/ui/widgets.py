@@ -35,10 +35,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Button",
+    "Checkbox",
     "Dialog",
+    "ImageButton",
     "Label",
     "Panel",
     "Row",
+    "Slider",
     "Theme",
     "Toast",
     "Widget",
@@ -90,6 +93,13 @@ class Theme:
     toast_bg: Color = (22, 26, 20, 236)
     toast_border: Color = (110, 128, 88)
     toast_text: Color = (238, 238, 228)
+    #: 滑块轨道（压暗的凹槽）与滑块三角
+    track: Color = (28, 30, 40)
+    track_light: Color = (150, 152, 168)
+    knob: Color = (206, 208, 220)
+    #: 勾选框
+    check_border: Color = (24, 26, 34)
+    check_mark: Color = (226, 228, 240)
     radius: int = 8
     padding: int = 16
     spacing: int = 10
@@ -279,6 +289,232 @@ class Button(Widget):
         )
 
 
+class ImageButton(Widget):
+    """贴图按钮：常态一张图、悬停换一张。
+
+    原版菜单的按钮都是**画好的石板或木牌**，不是「矩形 + 文字」，
+    所以这里直接吃图。命中判定走 alpha 掩膜——石板边角是透明的，
+    按矩形判定会让鼠标停在空白处也能点中。
+
+    点中会播 ``click_sound``（缺素材时静默）。
+    """
+
+    def __init__(
+        self,
+        game: Game,
+        normal: pygame.Surface,
+        hover: pygame.Surface | None = None,
+        on_click: Callable[[], None] | None = None,
+        *,
+        click_sound: str | None = "buttonclick",
+        lift: int = 0,
+        theme: Theme = DEFAULT_THEME,
+    ) -> None:
+        super().__init__(game, theme=theme)
+        self.normal = normal
+        self.hover = hover if hover is not None else normal
+        self.on_click = on_click
+        self.click_sound = click_sound
+        #: 悬停时整体上移几个像素，模仿原版按钮「抬起来」的手感
+        self.lift = lift
+        self.rect.size = normal.get_size()
+        self._hover = False
+        self._mask = _mask_of(normal)
+        self._hover_mask = _mask_of(self.hover) if self.hover is not normal else self._mask
+
+    @property
+    def hovered(self) -> bool:
+        return self._hover
+
+    def contains(self, pos: tuple[int, int]) -> bool:
+        if not self.rect.collidepoint(pos):
+            return False
+        local = (pos[0] - self.rect.left, pos[1] - self.rect.top)
+        return bool(self._mask.get_at(local))
+
+    def update(self, input_state: InputState) -> bool:
+        if not (self.visible and self.enabled):
+            self._hover = False
+            return False
+
+        inside = self.contains(input_state.mouse_pos)
+        self._hover = inside
+        if inside and input_state.mouse_clicked(1):
+            if self.click_sound:
+                self.game.audio.play_sound(self.click_sound)
+            if self.on_click is not None:
+                self.on_click()
+            return True
+        return False
+
+    def draw(self, surface: pygame.Surface) -> None:
+        if not self.visible:
+            return
+        image = self.hover if self._hover else self.normal
+        offset = self.lift if self._hover else 0
+        surface.blit(image, (self.rect.left, self.rect.top - offset))
+
+
+def _mask_of(surface: pygame.Surface) -> pygame.mask.Mask:
+    """取贴图的 alpha 掩膜；整张全透明时退回「整块矩形」。"""
+    mask = pygame.mask.from_surface(surface)
+    if not mask.count():
+        return pygame.mask.Mask(surface.get_size(), fill=True)
+    return mask
+
+
+class Slider(Widget):
+    """横向滑块：一根压暗的细槽 + 一个三角指针。
+
+    原版选项面板就是这个样子（没有圆钮，是个小三角）。
+    按下槽内任意位置直接跳到那儿，按住拖动连续生效。
+    """
+
+    def __init__(
+        self,
+        game: Game,
+        value: float = 0.5,
+        on_change: Callable[[float], None] | None = None,
+        *,
+        width: int = 200,
+        theme: Theme = DEFAULT_THEME,
+    ) -> None:
+        super().__init__(game, theme=theme)
+        self.value = _clamp01(value)
+        self.on_change = on_change
+        self.rect.size = (width, 26)
+        self._dragging = False
+
+    def set_value(self, value: float) -> None:
+        level = _clamp01(value)
+        if abs(level - self.value) < 1e-6:
+            return
+        self.value = level
+        if self.on_change is not None:
+            self.on_change(level)
+
+    # ------------------------------------------------------------------ 几何
+    @property
+    def _track(self) -> pygame.Rect:
+        margin = 8
+        return pygame.Rect(
+            self.rect.left + margin,
+            self.rect.centery,
+            self.rect.width - margin * 2,
+            1,
+        )
+
+    def _knob_x(self) -> int:
+        track = self._track
+        return track.left + round(track.width * self.value)
+
+    # ------------------------------------------------------------------ 行为
+    def update(self, input_state: InputState) -> bool:
+        if not (self.visible and self.enabled):
+            self._dragging = False
+            return False
+
+        pressed = input_state.mouse_down(1)
+        if not pressed:
+            self._dragging = False
+            return False
+
+        if self._dragging:
+            self.set_value((input_state.mouse_pos[0] - self._track.left) / max(self._track.width, 1))
+            return True
+
+        # 按下：判定区比可见轨道宽松一点，手指/鼠标更容易抓
+        grab = self.rect.inflate(0, 12)
+        if grab.collidepoint(input_state.mouse_pos) and input_state.mouse_clicked(1):
+            self._dragging = True
+            self.set_value((input_state.mouse_pos[0] - self._track.left) / max(self._track.width, 1))
+            return True
+        return False
+
+    def draw(self, surface: pygame.Surface) -> None:
+        if not self.visible:
+            return
+        track = self._track
+        # 凹槽：暗线压在上面，亮线在下沿——光从上方来
+        pygame.draw.line(surface, self.theme.track, (track.left, track.top), (track.right, track.top), 3)
+        pygame.draw.line(
+            surface, self.theme.track_light, (track.left, track.top + 2), (track.right, track.top + 2), 1
+        )
+
+        knob_x = self._knob_x()
+        base_y = track.top - 4
+        tip_y = base_y - 13
+        pygame.draw.polygon(
+            surface,
+            self.theme.knob,
+            [(knob_x - 6, base_y), (knob_x + 6, base_y), (knob_x, tip_y)],
+        )
+        pygame.draw.polygon(
+            surface,
+            self.theme.check_border,
+            [(knob_x - 6, base_y), (knob_x + 6, base_y), (knob_x, tip_y)],
+            1,
+        )
+
+
+class Checkbox(Widget):
+    """方形勾选框。原版选项面板里「3D 加速 / 全屏」就是它。"""
+
+    def __init__(
+        self,
+        game: Game,
+        checked: bool = False,
+        on_toggle: Callable[[bool], None] | None = None,
+        *,
+        size: int = 26,
+        theme: Theme = DEFAULT_THEME,
+    ) -> None:
+        super().__init__(game, theme=theme)
+        self.checked = checked
+        self.on_toggle = on_toggle
+        self.rect.size = (size, size)
+
+    def update(self, input_state: InputState) -> bool:
+        if not (self.visible and self.enabled):
+            return False
+        if self.rect.collidepoint(input_state.mouse_pos) and input_state.mouse_clicked(1):
+            self.toggle()
+            return True
+        return False
+
+    def toggle(self) -> None:
+        self.checked = not self.checked
+        if self.game is not None:
+            self.game.audio.play_sound("buttonclick")
+        if self.on_toggle is not None:
+            self.on_toggle(self.checked)
+
+    def draw(self, surface: pygame.Surface) -> None:
+        if not self.visible:
+            return
+        rect = self.rect
+        pygame.draw.rect(surface, (22, 24, 32), rect)
+        pygame.draw.rect(surface, self.theme.track_light, rect.inflate(-2, -2), 1)
+        pygame.draw.rect(surface, self.theme.check_border, rect, 2)
+        if self.checked:
+            mark = self.theme.check_mark
+            pygame.draw.lines(
+                surface,
+                mark,
+                False,
+                [
+                    (rect.left + rect.width * 0.24, rect.top + rect.height * 0.52),
+                    (rect.left + rect.width * 0.44, rect.top + rect.height * 0.74),
+                    (rect.left + rect.width * 0.78, rect.top + rect.height * 0.28),
+                ],
+                3,
+            )
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(float(value), 1.0))
+
+
 class _Container(Widget):
     """有子控件的基类：统一 add / update 聚合 / draw 顺序。"""
 
@@ -322,6 +558,7 @@ class Panel(_Container):
         padding: int = 16,
         spacing: int = 10,
         width: int | None = None,
+        background: pygame.Surface | None = None,
         theme: Theme = DEFAULT_THEME,
     ) -> None:
         super().__init__(game, spacing=spacing, theme=theme)
@@ -330,6 +567,8 @@ class Panel(_Container):
         self.padding = padding
         #: 固定宽度；``None`` 表示按最宽子控件自适应
         self.width = width
+        #: 贴图底板（石面板/木牌）。给了就不画矩形，只把图铺上去
+        self.background = background
 
     def _title_height(self) -> int:
         if self.title is None:
@@ -374,10 +613,13 @@ class Panel(_Container):
     def draw(self, surface: pygame.Surface) -> None:
         if not self.visible:
             return
-        pygame.draw.rect(surface, self.theme.panel_bg, self.rect, border_radius=self.theme.radius)
-        pygame.draw.rect(
-            surface, self.theme.panel_border, self.rect, 2, border_radius=self.theme.radius
-        )
+        if self.background is not None:
+            surface.blit(self.background, self.rect.topleft)
+        else:
+            pygame.draw.rect(surface, self.theme.panel_bg, self.rect, border_radius=self.theme.radius)
+            pygame.draw.rect(
+                surface, self.theme.panel_border, self.rect, 2, border_radius=self.theme.radius
+            )
         if self.title is not None:
             self._draw_text(
                 surface,
@@ -436,9 +678,18 @@ class Dialog(Panel):
         title: TextSource | None = None,
         message: TextSource | None = None,
         width: int = 440,
+        padding: int = 16,
+        background: pygame.Surface | None = None,
         theme: Theme = DEFAULT_THEME,
     ) -> None:
-        super().__init__(game, title=title, width=width, theme=theme)
+        super().__init__(
+            game,
+            title=title,
+            width=width,
+            padding=padding,
+            background=background,
+            theme=theme,
+        )
         self.visible = False
         if message is not None:
             self.add(
