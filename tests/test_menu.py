@@ -23,6 +23,8 @@ from src.scenes.menu_scene import (
     SETTLED_FRAME,
     MenuScene,
     _CLOUD_TRACKS,
+    _FLOWER_TRACKS,
+    _SLAB_DIM,
 )
 from src.ui.widgets import ImageButton
 
@@ -106,8 +108,8 @@ def test_settled_pose_hides_slab_tracks_from_backdrop(scene: MenuScene, game: Ga
 def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     """待机会重画的层不能烘进底图，否则静态那份和动的那份叠成两层。
 
-    待机有三组动画（木牌晃、草摆、云飘），底图必须给它们全部让位；
-    花没有待机动画，正好留在底图里当静物。
+    待机有三组动画（木牌晃、草摆、云飘），底图必须给它们全部让位。
+    花也**不在底图里**：它要压在石板上面，得等石板画完再画（见 draw）。
     """
     assert scene._idle_tracks == {
         "woodsign1",
@@ -140,10 +142,62 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     finally:
         scene._image = original  # type: ignore[method-assign]
     assert requested  # 底图确实在取图，不是空跑
-    for keyword in ("WOODSIGN", "LEAF", "CLOUD"):
+    for keyword in ("WOODSIGN", "LEAF", "CLOUD", "FLOWER"):
         assert not [key for key in requested if keyword in key], keyword
-    # 花是静物，底图里得有
-    assert [key for key in requested if "FLOWER" in key]
+
+
+def test_flowers_draw_after_the_slabs(scene: MenuScene, game: Game) -> None:
+    """花要压在石板上——原版轨道顺序是 石板 → 草 → 花 → 木牌。
+
+    花的顶端正好搭在最下面那块石板的右下角。烘进底图（画在石板之前）的话，
+    石板会把花瓣切掉斜着一条口子，而原版里是花盖住石板的角。
+    """
+    skip_intro(scene, game)
+    assert scene._flowers  # 落位帧里确实有花
+    assert {item.track for item in scene._flowers} == set(_FLOWER_TRACKS)
+    assert scene._flower_layer is not None
+    layer, topleft = scene._flower_layer
+
+    # 找一处「花不透明、底下石板也不透明」的点：顺序反了这里画出来的就是石板色
+    probe: tuple[tuple[int, int], tuple[int, ...]] | None = None
+    for y in range(0, layer.get_height(), 2):
+        for x in range(0, layer.get_width(), 2):
+            if layer.get_at((x, y)).a != 255:
+                continue
+            pos = (topleft[0] + x, topleft[1] + y)
+            if any(button.contains(pos) for button in scene._buttons):
+                probe = (pos, layer.get_at((x, y))[:3])
+                break
+        if probe is not None:
+            break
+    assert probe is not None, "花和石板没搭上，这条用例的前提变了"
+
+    pos, expected = probe
+    canvas = pygame.Surface(game.screen.get_size())
+    scene.draw(canvas)
+    assert canvas.get_at(pos)[:3] == expected
+
+
+def test_unfocused_slabs_are_half_lit(scene: MenuScene) -> None:
+    """没被选中的石板是半亮的。
+
+    拿原版截图逐像素比出来的：同一块石板 ``(72,76,97)`` vs ``(36,38,48)``，
+    差整整一倍。只有「开始冒险吧」那块默认是亮的（原版拿它当焦点）。
+    """
+    lit = [button for button in scene._buttons if button.dim == 1.0]
+    dimmed = [button for button in scene._buttons if button.dim == _SLAB_DIM]
+    assert len(lit) == 1 and len(dimmed) == 3
+
+    button = dimmed[0]
+    probe = (button.normal.get_width() // 3, button.normal.get_height() // 2)
+    src = button.normal.get_at(probe)
+    got = button._normal_dim.get_at(probe)
+    assert abs(got.r - round(src.r * _SLAB_DIM)) <= 1
+    assert abs(got.b - round(src.b * _SLAB_DIM)) <= 1
+    # 压暗不该把透明的边压成不透明
+    assert button._normal_dim.get_at((0, 0)).a == button.normal.get_at((0, 0)).a
+    # 亮着的那块不压
+    assert lit[0]._normal_dim is lit[0].normal
 
 
 def test_idle_tracks_exclude_flowers(scene: MenuScene) -> None:

@@ -309,6 +309,7 @@ class ImageButton(Widget):
         click_sound: str | None = "buttonclick",
         lift: int = 0,
         alpha_hit: bool = True,
+        dim: float = 1.0,
         theme: Theme = DEFAULT_THEME,
     ) -> None:
         super().__init__(game, theme=theme)
@@ -321,8 +322,12 @@ class ImageButton(Widget):
         #: 命中判定是否按 alpha 掩膜。**细笔画的字图要关掉**——笔画之间全是缝，
         #: 按掩膜判定会让鼠标停在字上却点不中
         self.alpha_hit = alpha_hit
+        #: 常态图的亮度倍率。原版菜单里没被选中的石板就是半亮的（见 menu_scene），
+        #: 鼠标移上去换成 ``hover`` 那张亮图，对比才出得来
+        self.dim = dim
         self.rect.size = normal.get_size()
         self._hover = False
+        self._normal_dim = _shade(normal, dim) if dim < 1.0 else normal
         self._mask = _mask_of(normal) if alpha_hit else None
         self._hover_mask = _mask_of(self.hover) if alpha_hit and self.hover is not normal else self._mask
 
@@ -356,9 +361,23 @@ class ImageButton(Widget):
     def draw(self, surface: pygame.Surface) -> None:
         if not self.visible:
             return
-        image = self.hover if self._hover else self.normal
+        image = self.hover if self._hover else self._normal_dim
         offset = self.lift if self._hover else 0
         surface.blit(image, (self.rect.left, self.rect.top - offset))
+
+
+def _shade(surface: pygame.Surface, factor: float) -> pygame.Surface:
+    """按比例压暗 RGB（alpha 原样保留），返回**新的** Surface。
+
+    原版主菜单里没被选中的石板就是半亮的：拿原版截图逐像素比，
+    同一块石板 RGB 正好差一倍（``(36,38,48)`` vs ``(72,76,97)``）。
+    素材里的 ``*_Button`` 图是「亮」的那一版，所以常态要先压暗，
+    否则四块石板会一起发白，和墓碑的夜色对不上。
+    """
+    dimmed = surface.copy()
+    level = max(0, min(255, round(255 * factor)))
+    dimmed.fill((level, level, level), special_flags=pygame.BLEND_RGB_MULT)
+    return dimmed
 
 
 def _mask_of(surface: pygame.Surface) -> pygame.mask.Mask:

@@ -29,10 +29,16 @@
 三处 reanim 里没有、需要自己补：
 
 1. 石板是**动画的一部分**，所以命中判定与高亮走 :class:`ImageButton`，
-   底图合成时把这几个轨道路径剔掉，避免同一块石板画两遍；
+   底图合成时把这几个轨道路径剔掉，避免同一块石板画两遍。
+   另外原版**没被选中的石板只有一半亮度**（截图逐像素比，正好差一倍），
+   只有「开始冒险吧」那块亮着当焦点，所以常态图要压暗（见 :data:`_SLAB_DIM`）；
 2. 三只花瓶上的「选项 / 帮助 / 退出」用素材里现成的字图（``options_button`` 等，
    悬停换 ``*_light``）——**字烘焙在图里，所以不随语言变**；
 3. 木牌上那行玩家名**先不做**（凹槽留空），见模块末尾说明。
+
+顺序也有讲究：原版轨道是 天空 → 云 → 树/墓碑 → 石板 → 草 → **花** → 木牌，
+花在最下面那块石板的边角上搭着，所以花必须**在石板之后**画
+（烘进底图会被石板切掉一条边，见 :meth:`MenuScene._compose_flowers`）。
 
 素材坑：副本里 ``SelectorScreen_BG_Left/Center/Right`` 是**黑底铺满**的 JPG
 （没有 alpha，直接画会把天空盖成黑的），真正带 alpha 的版本在
@@ -103,12 +109,21 @@ class _Slab:
     注意**轨道名和石板上的字对不上**——副本里的图名整体错位了一格
     （``Survival_button`` 那张画的其实是 MINI-GAMES），所以这里按
     「轨道顺序 = 石板从上到下」排列，以画面上的字为准。
+
+    ``lit`` 是「默认就亮着」。原版主菜单把冒险那块点亮当焦点，
+    另外三块压暗——不是四块一样亮，截图逐像素比出来的。
     """
 
     track: str
     normal: str
     hover: str
     mode: str
+    lit: bool = False
+
+
+#: 没被选中的石板压暗多少。原版截图实测是**正好一半**：
+#: 同一像素 ``(72,76,97)`` vs ``(36,38,48)``，RGB 三个通道都除以 2。
+_SLAB_DIM = 0.5
 
 
 _SLABS: tuple[_Slab, ...] = (
@@ -117,6 +132,7 @@ _SLABS: tuple[_Slab, ...] = (
         "SelectorScreen_StartAdventure_Button1",
         "SelectorScreen_StartAdventure_Highlight",
         "adventure",
+        lit=True,
     ),
     _Slab(
         "SelectorScreen_Survival_button",
@@ -153,11 +169,17 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 云飘在天上，**先于**墓碑画；草和木牌在墓前，**后于**石板画。
+#: 云飘在天上，**先于**墓碑画；草、花、木牌在墓前，**后于**石板画。
 #: 云要单独拎出来，是因为它们埋在待机动画里，而待机动画整体要在石板之后画。
 _CLOUD_TRACKS = frozenset(
     {"Cloud1", "Cloud2", "Cloud4", "Cloud5", "Cloud6", "Cloud7"}
 )
+
+#: 花。**必须画在石板之后**：原版轨道顺序是 石板 → 草 → 花 → 木牌，
+#: 花的顶端正好搭在最下面那块石板的右下角上。烘进底图的话石板会反过来
+#: 把花瓣切掉一块（截图里看得很清楚，斜着一条刀口）。
+#: 它们不参与待机（见 FLOWER_FRAMES），所以固定用落位帧的姿态。
+_FLOWER_TRACKS = frozenset({"flower1", "flower2", "flower3"})
 
 #: 天空底板：一张 100×75 的小图放大 8 倍铺满（原版就这么省的）。
 #: 它得单独一层——云夹在它和树之间，盖住天空又不挡树。
@@ -191,6 +213,8 @@ class MenuScene(Scene):
         self._vases: list[ImageButton] = []
         self._dialog: Dialog | None = None
         self._idle_tracks: frozenset[str] = frozenset()
+        self._flowers: tuple[PoseItem, ...] = ()
+        self._flower_layer: tuple[pygame.Surface, tuple[int, int]] | None = None
         self._settled: dict[str, PoseItem] = {}
         self._info_key = "menu.minigames"
 
@@ -203,6 +227,11 @@ class MenuScene(Scene):
             # 待机会自己重画这些轨道，底图里必须留白（见 _compose_backdrop）
             self._idle_tracks = self._tracks_in(*IDLE_CLIPS.values())
             self._settled = {item.track: item for item in self._anim.pose(SETTLED_FRAME)}
+            # 花不动，但也得单独拎出来：它们要压在石板上面
+            self._flowers = tuple(
+                item for item in self._anim.pose(SETTLED_FRAME) if item.track in _FLOWER_TRACKS
+            )
+            self._flower_layer = self._compose_flowers()
             self._build_slabs()
 
         self._build_vases()
@@ -247,6 +276,8 @@ class MenuScene(Scene):
                     normal,
                     self._image(slab.hover),
                     on_click=lambda mode=slab.mode: self._on_mode(mode),
+                    # 没被选中的石板是半亮的；悬停换成高亮图，一压一亮对比才够
+                    dim=1.0 if slab.lit else _SLAB_DIM,
                 )
             )
             self._buttons[-1].rect = _rect_of(item, normal)
@@ -314,6 +345,39 @@ class MenuScene(Scene):
         )
 
     # ---------------------------------------------------------------- 资源
+    def _compose_flowers(self) -> tuple[pygame.Surface, tuple[int, int]] | None:
+        """把三丛花烘成一张小图，返回 (图, 左上角落点)。
+
+        花是静物（见 :data:`FLOWER_FRAMES`），但它得**压在石板上面**，
+        所以不能烘进底图。三朵花每帧现画要 0.2ms，索性照落位姿态烘成一张
+        只覆盖花所在的矩形——每帧一次 blit，比底图那两次还便宜。
+        """
+        pieces: list[tuple[pygame.Surface, pygame.Rect]] = []
+        for item in self._flowers:
+            image = self._image(item.image)
+            if image is None:
+                continue
+            transformed, dx, dy = transform_image(image, item.sx, item.sy, item.kx, item.alpha)
+            width, height = transformed.get_size()
+            pieces.append(
+                (
+                    transformed,
+                    pygame.Rect(
+                        round(item.x + dx - width / 2),
+                        round(item.y + dy - height / 2),
+                        width,
+                        height,
+                    ),
+                )
+            )
+        if not pieces:
+            return None
+        union = pieces[0][1].unionall([rect for _, rect in pieces[1:]])
+        layer = pygame.Surface(union.size, pygame.SRCALPHA)
+        for image, rect in pieces:
+            layer.blit(image, (rect.left - union.left, rect.top - union.top))
+        return layer, union.topleft
+
     def _image(self, key: str) -> pygame.Surface | None:
         """按别名取图；缺失返回 ``None``（``draw_pose`` 会跳过这一层）。"""
         name = _IMAGE_ALIASES.get(key, key)
@@ -362,19 +426,19 @@ class MenuScene(Scene):
 
         两层里都剔掉「有人自己画」的轨道：
 
-        - 石板：交给 :class:`ImageButton`（要悬停换图）；
+        - 石板：交给 :class:`ImageButton`（要悬停换图、还要压暗一半）；
         - 待机动画里的轨道（木牌、草叶、云）：那几个 clip 每帧会重画它们。
           不剔就会和底图里烘死的那一份叠在一起——木牌摆幅只有 4px，
-          边缘和字会糊出双层重影。
-
-        花不在其中：它们没有待机动画，就静止在落位姿态，留在底图里正好。
+          边缘和字会糊出双层重影；
+        - 花：它们要**压在石板上面**（原版轨道顺序是 石板 → 草 → 花），
+          所以得等石板画完再画，见 :meth:`draw`。
         """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
         sky = pygame.Surface(size)
         sky.fill(_COLOR_FALLBACK_BG)
         near = pygame.Surface(size, pygame.SRCALPHA)
-        skip = _SLAB_TRACKS | self._idle_tracks
+        skip = _SLAB_TRACKS | self._idle_tracks | _FLOWER_TRACKS
         for item in self._anim.pose(SETTLED_FRAME):
             if item.track in skip:
                 continue
@@ -456,6 +520,10 @@ class MenuScene(Scene):
             (0, 0),
             self._image,
         )
+        # 花压在石板上：花的顶端搭着最下面那块石板的边角，顺序反了会被切一刀
+        if self._flower_layer is not None:
+            layer, topleft = self._flower_layer
+            surface.blit(layer, topleft)
         # 花瓶最后画：它上面的字是细笔画，被石头压住一角就认不出来了
         for vase in self._vases:
             vase.draw(surface)
