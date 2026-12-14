@@ -20,6 +20,7 @@ from src.scenes.menu_scene import (
     CLOUD_PHASES,
     CLOUD_STILL_FRAME,
     GRASS_FRAMES,
+    GRASS_PHASES,
     IDLE_CLIPS,
     IDLE_SPEEDS,
     INTRO_FRAMES,
@@ -290,6 +291,43 @@ def test_grass_sways(scene: MenuScene) -> None:
     assert len(left) > 3
 
 
+def test_grass_creeps_in_sub_pixel_steps(scene: MenuScene, game: Game) -> None:
+    """草叶要**整片**慢慢挪：原版录像 0 秒和 2 秒比，每片叶缘都动了约 1px。
+
+    这段 clip 25 帧走 1.7~7.2px，原速播是 5.2px/s；原版实测约 0.5px/s，
+    所以倍率压到 0.1（周期 ≈12.5s）。落点还得走 :data:`GRASS_PHASES` 的
+    亚像素瓦片——一 ``round`` 就只剩几片叶子隔十几帧跳 1px，看着像抽搐。
+    """
+    skip_intro(scene, game)
+    assert scene._player is not None
+    assert len(scene._grass) == 7
+
+    def sample() -> dict[str, float]:
+        placed = {}
+        for item in scene._player.pose(1.0):
+            grass = scene._grass.get(item.track)
+            if grass is None:
+                continue
+            left, _top, phase = scene._grass_placement(grass, item)
+            placed[item.track] = left + phase / GRASS_PHASES
+        return placed
+
+    start = sample()
+    previous = dict(start)
+    worst_step = 0.0
+    for _ in range(60):  # 2 秒逻辑时间
+        scene.update(1 / 30)
+        now = sample()
+        worst_step = max(worst_step, max(abs(now[t] - previous[t]) for t in now))
+        previous = now
+    moved = {track: abs(previous[track] - start[track]) for track in start}
+    # 亚像素：最坏一帧也只挪两档相位（1/8px），远不是整像素台阶
+    assert worst_step < 0.13
+    # 在动，但 2 秒内谁也没走出 2.5px（原版整片加起来才 1px 上下）
+    assert sum(moved.values()) > 1.0
+    assert max(moved.values()) < 2.5
+
+
 def test_clouds_drift_across_the_sky(scene: MenuScene) -> None:
     """云段里同一朵云的 x 要单调往左走，别原地抖动。"""
     assert scene._anim is not None
@@ -444,8 +482,8 @@ def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
     assert set(IDLE_CLIPS) == {"grass"}
     for name in IDLE_CLIPS:
         assert scene._player.speed_of(name) == IDLE_SPEEDS[name]
-    # 20fps 原速播草是 5Hz，像电击；原版录像约 3Hz，所以必须压下来
-    assert IDLE_SPEEDS["grass"] < 1.0
+    # 原版录像 11 秒里整片草只挪 1px 上下（几乎看不出来），reanim 原速是 5.2px/s
+    assert IDLE_SPEEDS["grass"] == 0.05
 
 
 def test_clouds_drift_at_the_measured_speed(scene: MenuScene) -> None:
@@ -648,7 +686,8 @@ def test_backdrop_layers_draw_before_the_slabs_and_vases_last(
     """层的先后：底图（天空/云/树/木牌）→ 石板 → 草 → 花 → 花瓶。
 
     云现在烘在底图里（待机静止，见 CLOUD_FRAMES），draw 时**不该**再逐帧取它的图——
-    否则同一朵云会被画两遍，边缘变浓、还白跑一次缩放。草仍要等石板画完再画，
+    否则同一朵云会被画两遍，边缘变浓、还白跑一次缩放。草走亚像素瓦片
+    （见 GRASS_PHASES），也不该再逐帧取图；但它仍要等石板画完再画，
     花瓶最后画，字才不会被石头压住一角。
     """
     skip_intro(scene, game)
@@ -666,17 +705,25 @@ def test_backdrop_layers_draw_before_the_slabs_and_vases_last(
         trace.append("<slab>" if any(self is b for b in scene._buttons) else "<vase>")
         return original_draw(self, surface, offset=offset)
 
+    original_grass = scene._draw_grass
+
+    def grass_spy(surface, items):
+        trace.append("<grass>")
+        return original_grass(surface, items)
+
     monkeypatch.setattr(scene, "_image", image_spy)
     monkeypatch.setattr(ImageButton, "draw", draw_spy)
+    monkeypatch.setattr(scene, "_draw_grass", grass_spy)
     surface = pygame.Surface(game.screen.get_size())
     scene.draw(surface)
 
     def first_index(prefix: str) -> int:
         return next(i for i, entry in enumerate(trace) if entry.startswith(prefix))
 
-    # 云不再逐帧取图：它在底图里
+    # 云和草都不再逐帧取图：云在底图里，草在预烘瓦片里
     assert not [entry for entry in trace if "CLOUD" in entry]
-    assert trace.index("<slab>") < first_index("IMAGE_REANIM_SELECTORSCREEN_LEAF")
+    assert not [entry for entry in trace if "LEAF" in entry]
+    assert trace.index("<slab>") < trace.index("<grass>")
     assert max(i for i, entry in enumerate(trace) if entry == "<vase>") > trace.index("<slab>")
 
     # 底图画到了屏幕上（拿左侧树/云那块比对，避开右侧石板与底部草）

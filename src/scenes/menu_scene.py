@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 import pygame
 
@@ -133,11 +133,23 @@ IDLE_CLIPS: dict[str, tuple[int, int]] = {
 
 #: 各组的播放倍率（乘在 reanim 声明的 20fps 之上）。
 #:
-#: 对着原版录像逐帧比对，草叶轻抖 ≈3Hz；20fps 原速播是 5Hz，像电击，
-#: 所以压到 0.6。云本来也有一档 0.2，但云整段不播了（见 ``CLOUD_FRAMES``）。
+#: 草：拿原版录像测——0 秒和 2 秒那两帧，整片叶缘的位移合起来只折合 **1px**，
+#: 到 5 秒也才 1px 上下（几乎是同幅度的小幅慢摆，不是一路漂走）。
+#: 这段 clip 25 帧走 1.7~7.2px，原速是 5.2px/s，播出来 2 秒就挪 2.3px 且
+#: 2 秒一个来回——录像里看着就是「抽」。压到 0.05（周期 ≈25s）才落回
+#: 「几乎看不出在动、但确实在慢慢呼吸」的原版手感。
+#: 云本来也有一档 0.2，但云整段不播了（见 ``CLOUD_FRAMES``）。
 IDLE_SPEEDS: dict[str, float] = {
-    "grass": 0.6,
+    "grass": 0.05,
 }
+
+#: 草叶亚像素档数（见 :func:`_phase_tiles`）。
+#:
+#: 25 帧里整片草只挪 1.7~7.2px，`sx/sy` 只抖 0.3%、`kx` 恒 0：位移全在 ``x`` 上。
+#: 但 ``round`` 一落整像素，0.02~0.26px/帧 的位移就被抹成「隔十几帧跳 1px」，
+#: 时快时慢、还只跳到几片叶子上——录像里整片草叶边缘一起轻轻起伏，
+#: 我们却只有三片在抽。16 档就是 1/16px 精度，够把这条曲线抹平。
+GRASS_PHASES = 16
 
 #: 花不参与待机：三段花的首尾位移 100px 上下（还被旋转了几十度），
 #: 循环回去会在半空中跳一下。宁可让它们静止在落位姿态里。
@@ -240,15 +252,36 @@ class _Cloud:
     width: int
 
 
-def _phase_tiles(surface: pygame.Surface) -> tuple[pygame.Surface, ...]:
-    """把一张图预渲染成 P 个「右移 k/P 像素」的版本（见 :data:`CLOUD_PHASES`）。
+@dataclass(frozen=True, slots=True)
+class _Grass:
+    """一条草叶轨道的亚像素版本（见 :data:`GRASS_PHASES`）。
+
+    待机这段里草的 `sx/sy` 只抖 0.3%、`kx` 恒 0，位移全在 x 上，所以每帧只要
+    按 ``x`` 的小数部分挑一档瓦片——比现算 ``transform_image`` 便宜，也不会
+    被 ``round`` 抹成整像素台阶。
+    """
+
+    track: str
+    image: str
+    tiles: tuple[pygame.Surface, ...]
+    width: int
+    height: int
+    sx: float
+    sy: float
+    kx: float
+
+
+def _phase_tiles(
+    surface: pygame.Surface, phases: int = CLOUD_PHASES
+) -> tuple[pygame.Surface, ...]:
+    """把一张图预渲染成 ``phases`` 个「右移 k/phases 像素」的版本。
 
     做法是放大 P 倍 → 在左边垫 k 个像素 → 缩回原尺寸，内容就右移了 k/P 像素。
     比每帧 ``smoothscale`` 一整层便宜得多（启动算一次），各档模糊也一致。
-    垫进来的 k 像素会把右缘挤掉 k/P：那是云的透明边，看不出来。
+    垫进来的 k 像素会把右缘挤掉 k/P：那是草叶/云的透明边，看不出来。
     """
     width, height = surface.get_size()
-    p = CLOUD_PHASES
+    p = phases
     big = pygame.transform.smoothscale(surface, (width * p, height * p))
     tiles = []
     for k in range(p):
@@ -306,6 +339,8 @@ class MenuScene(Scene):
         self._flower_layer: tuple[pygame.Surface, tuple[int, int]] | None = None
         self._settled: dict[str, PoseItem] = {}
         self._clouds: tuple[_Cloud, ...] = ()
+        #: 草叶轨道 → 亚像素瓦片（见 :data:`GRASS_PHASES`）。待机时自己画。
+        self._grass: dict[str, _Grass] = {}
         #: 云层已经漂了多远（px，往左为负）。只吃 dt，见 :data:`CLOUD_DRIFT`。
         self._cloud_scroll = 0.0
         self._info_key = "menu.minigames"
@@ -326,6 +361,8 @@ class MenuScene(Scene):
                 item for item in self._anim.pose(SETTLED_FRAME) if item.track in _FLOWER_TRACKS
             )
             self._flower_layer = self._compose_flowers()
+            # 草叶要逐帧动，整像素落点会把 0.1px/帧 抹成台阶（见 GRASS_PHASES）
+            self._grass = self._compose_grass()
             # 云不播 clip，但也不是死的：单独拎成一层自己平移（见 CLOUD_DRIFT）
             self._clouds = self._compose_clouds()
             self._build_slabs()
@@ -474,6 +511,35 @@ class MenuScene(Scene):
             layer.blit(image, (rect.left - union.left, rect.top - union.top))
         return layer, union.topleft
 
+    def _compose_grass(self) -> dict[str, _Grass]:
+        """给待机草叶每条轨道烘一套亚像素瓦片（见 :data:`GRASS_PHASES`）。
+
+        取 :data:`GRASS_FRAMES` 起始帧的姿态当基准：这段里 ``sx/sy`` 只抖 0.3%、
+        ``kx`` 恒 0、``image`` 不换图，位移全在 ``x`` 上——正好能整套预烘。
+        变换抖出容差就不认了（:meth:`_draw_grass` 会退回整像素那条路）。
+        """
+        assert self._anim is not None
+        grass: dict[str, _Grass] = {}
+        for item in self._anim.pose(GRASS_FRAMES[0]):
+            if item.track not in self._idle_tracks or item.track in _FLOWER_TRACKS:
+                continue
+            image = self._image(item.image)
+            if image is None:
+                continue
+            transformed, _dx, _dy = transform_image(image, item.sx, item.sy, item.kx, item.alpha)
+            width, height = transformed.get_size()
+            grass[item.track] = _Grass(
+                track=item.track,
+                image=item.image,
+                tiles=_phase_tiles(transformed, GRASS_PHASES),
+                width=width,
+                height=height,
+                sx=item.sx,
+                sy=item.sy,
+                kx=item.kx,
+            )
+        return grass
+
     def _compose_clouds(self) -> tuple[_Cloud, ...]:
         """把云从 reanim 里拎出来，烘成能自己平移的一层（见 :data:`CLOUD_DRIFT`）。
 
@@ -500,6 +566,42 @@ class MenuScene(Scene):
                 )
             )
         return tuple(clouds)
+
+    def _grass_placement(self, grass: _Grass, item: PoseItem) -> tuple[int, int, int]:
+        """草叶这一帧的落点与相位档：``(left, top, phase)``。
+
+        交给 ``left + phase/phases`` 才是真正的亚像素位置——单独看 ``left``
+        会以为它一直没动（就是整像素量化吃掉的那部分）。
+        """
+        x = item.x - grass.width / 2
+        left = math.floor(x)
+        phase = min(GRASS_PHASES - 1, max(0, int((x - left) * GRASS_PHASES)))
+        return left, round(item.y - grass.height / 2), phase
+
+    def _draw_grass(self, surface: pygame.Surface, items: Sequence[PoseItem]) -> None:
+        """按 ``x`` 的小数部分挑相位瓦片画草叶（见 :data:`GRASS_PHASES`）。
+
+        预烘过的那几条走亚像素；对不上的（开场变换变了、或换了图）原样交回
+        :func:`draw_pose`，保证顺序不乱、也不丢图层。
+        """
+        leftovers: list[PoseItem] = []
+        for item in items:
+            grass = self._grass.get(item.track)
+            if (
+                grass is None
+                or item.image != grass.image
+                # 这段 sx/sy 本身抖 0.3%（≈0.15px 图差，看不出来），容差要盖住它，
+                # 否则一大半帧会掉回整像素、亚像素等于白做
+                or abs(item.sx - grass.sx) > 0.004
+                or abs(item.sy - grass.sy) > 0.004
+                or abs(item.kx - grass.kx) > 0.01
+            ):
+                leftovers.append(item)
+                continue
+            left, top, phase = self._grass_placement(grass, item)
+            surface.blit(grass.tiles[phase], (left, top))
+        if leftovers:
+            draw_pose(surface, leftovers, (0, 0), self._image)
 
     def _draw_clouds(self, surface: pygame.Surface) -> None:
         """按 ``_cloud_scroll`` 画云层：横向循环 + 亚像素（见 :data:`CLOUD_PHASES`）。
@@ -708,9 +810,12 @@ class MenuScene(Scene):
 
         # ③ 草 → 花：**永远**压在石板上面。花开场取自 reanim（跟着版面走），
         #    待机用烘好的那张——但都在石板之后，顺序不随阶段变。
+        #    草叶走亚像素（见 :data:`GRASS_PHASES`），其余轨道照旧整像素直出。
+        front = [item for item in layers if item.track in self._front_tracks]
+        self._draw_grass(surface, [item for item in front if item.track in self._grass])
         draw_pose(
             surface,
-            (item for item in layers if item.track in self._front_tracks),
+            (item for item in front if item.track not in self._grass),
             (0, 0),
             self._image,
         )
