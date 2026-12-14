@@ -195,6 +195,9 @@ class ReanimPlayer:
                 if not restart:
                     return True
                 layer.position = 0.0
+                # 重播要从头开始，上一帧也归零，否则这一 tick 会从旧位置倒插回来
+                layer.previous = 0.0
+                layer.wrapped = False
                 layer.finished = False
                 layer.loop = DEFAULT_LOOP if loop is None else loop
                 layer.on_end = on_end

@@ -289,3 +289,15 @@ def test_hold_layer_does_not_wobble_after_finishing() -> None:
 
     assert player.pose(0.0) == player.pose(0.5) == player.pose(1.0)
     assert player.pose(1.0)[0].x == pytest.approx(30.0)
+
+
+def test_restart_does_not_interpolate_from_old_position() -> None:
+    """重播回到第 0 帧时，上一帧也得归零，不能从旧位置倒插回来。"""
+    player = _interp_player()
+    player.play("idle")
+    for _ in range(2):
+        player.update(0.1)
+
+    player.play("idle", restart=True)
+    assert player.pose(0.0)[0].x == pytest.approx(0.0)
+    assert player.pose(0.5)[0].x == pytest.approx(0.0)
