@@ -18,10 +18,10 @@ from src.scenes.menu_scene import (
     CLOUD_FRAMES,
     GRASS_FRAMES,
     IDLE_CLIPS,
-    IDLE_FRAMES,
     IDLE_SPEEDS,
     INTRO_FRAMES,
     SETTLED_FRAME,
+    SIGN_FRAMES,
     MenuScene,
     _CLOUD_TRACKS,
     _FLOWER_TRACKS,
@@ -109,13 +109,11 @@ def test_settled_pose_hides_slab_tracks_from_backdrop(scene: MenuScene, game: Ga
 def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     """待机会重画的层不能烘进底图，否则静态那份和动的那份叠成两层。
 
-    待机有三组动画（木牌晃、草摆、云飘），底图必须给它们全部让位。
+    待机只剩两组动画（草摆、云飘），底图必须给它们让位。
     花也**不在底图里**：它要压在石板上面，得等石板画完再画（见 draw）。
+    **木牌反而必须在底图里**：它不参与待机（见 SIGN_FRAMES），自己不画就没人画。
     """
     assert scene._idle_tracks == {
-        "woodsign1",
-        "woodsign2",
-        "woodsign3",
         "leaf1",
         "leaf2",
         "leaf22",
@@ -130,6 +128,9 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
         "Cloud6",
         "Cloud7",
     }
+    # 木牌不参与待机之后，底图不再给它让位
+    assert not [name for name in scene._idle_tracks if name.startswith("woodsign")]
+
     requested: list[str] = []
     original = scene._image
 
@@ -143,8 +144,27 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     finally:
         scene._image = original  # type: ignore[method-assign]
     assert requested  # 底图确实在取图，不是空跑
-    for keyword in ("WOODSIGN", "LEAF", "CLOUD", "FLOWER"):
+    # 木牌要烘进去（否则待机时画面上根本没有木牌）；其余待机层与花仍要跳过
+    assert [key for key in requested if "WOODSIGN" in key]
+    for keyword in ("LEAF", "CLOUD", "FLOWER"):
         assert not [key for key in requested if keyword in key], keyword
+
+
+def _flower_over_slab(scene: MenuScene) -> tuple[tuple[int, int], tuple[int, ...]] | None:
+    """找一处「花不透明、又落在某块石板矩形里」的点，返回 (屏幕坐标, 花的颜色)。
+
+    顺序对了这里画出来是花的颜色；石板压在上面就是石板色。
+    """
+    assert scene._flower_layer is not None
+    layer, topleft = scene._flower_layer
+    for y in range(0, layer.get_height(), 2):
+        for x in range(0, layer.get_width(), 2):
+            if layer.get_at((x, y)).a != 255:
+                continue
+            pos = (topleft[0] + x, topleft[1] + y)
+            if any(button.contains(pos) for button in scene._buttons):
+                return pos, layer.get_at((x, y))[:3]
+    return None
 
 
 def test_flowers_draw_after_the_slabs(scene: MenuScene, game: Game) -> None:
@@ -156,27 +176,58 @@ def test_flowers_draw_after_the_slabs(scene: MenuScene, game: Game) -> None:
     skip_intro(scene, game)
     assert scene._flowers  # 落位帧里确实有花
     assert {item.track for item in scene._flowers} == set(_FLOWER_TRACKS)
-    assert scene._flower_layer is not None
-    layer, topleft = scene._flower_layer
 
-    # 找一处「花不透明、底下石板也不透明」的点：顺序反了这里画出来的就是石板色
-    probe: tuple[tuple[int, int], tuple[int, ...]] | None = None
-    for y in range(0, layer.get_height(), 2):
-        for x in range(0, layer.get_width(), 2):
-            if layer.get_at((x, y)).a != 255:
-                continue
-            pos = (topleft[0] + x, topleft[1] + y)
-            if any(button.contains(pos) for button in scene._buttons):
-                probe = (pos, layer.get_at((x, y))[:3])
-                break
-        if probe is not None:
-            break
+    probe = _flower_over_slab(scene)
     assert probe is not None, "花和石板没搭上，这条用例的前提变了"
-
     pos, expected = probe
     canvas = pygame.Surface(game.screen.get_size())
     scene.draw(canvas)
     assert canvas.get_at(pos)[:3] == expected
+
+
+def test_flowers_stay_above_the_slabs_while_the_board_settles(
+    scene: MenuScene, game: Game
+) -> None:
+    """开场也必须是花压石板——不能等落位那一帧才「弹」到上面来。
+
+    开场与待机是两条绘制路径（开场整份 reanim 直出，待机底图 + 补画），
+    顺序写错一处，花瓣就会在落位那一刻从石板底下翻上来：实测差 180 个像素、
+    花瓣被石板切平一条边，看着就像图层突然换了。
+    """
+    assert scene._player is not None
+    _advance_intro(scene, 30)  # f12 之后版面已经落位，位移恒为 0
+    assert scene.intro_running
+    assert scene._intro_shift(scene._player.pose()) == (0, 0)
+
+    size = game.screen.get_size()
+    during = pygame.Surface(size)
+    scene.draw(during)
+
+    probe = _flower_over_slab(scene)
+    assert probe is not None, "花和石板没搭上，这条用例的前提变了"
+    pos, expected = probe
+    assert during.get_at(pos)[:3] == expected
+
+    skip_intro(scene, game)
+    after = pygame.Surface(size)
+    scene.draw(after)
+
+    # 花与最下面那块石板真正重叠的那块区域，两帧必须一模一样
+    assert scene._flower_layer is not None
+    layer, topleft = scene._flower_layer
+    area = pygame.Rect(topleft, layer.get_size()).clip(scene.buttons[-1].rect)
+    assert area.width > 20 and area.height > 20
+    noisy = sum(
+        1
+        for y in range(area.top, area.bottom)
+        for x in range(area.left, area.right)
+        if sum(
+            abs(a - b)
+            for a, b in zip(during.get_at((x, y))[:3], after.get_at((x, y))[:3])
+        )
+        > 12
+    )
+    assert noisy == 0, "落位那一帧花瓣跳了——开场与待机的绘制顺序不一致"
 
 
 def test_unfocused_slabs_are_half_lit(scene: MenuScene) -> None:
@@ -261,7 +312,7 @@ def test_intro_plays_then_holds(scene: MenuScene, game: Game) -> None:
     assert scene.intro_running is False
     assert scene._backdrop is not None
     assert scene._player is not None
-    # 落位后三组待机动画同时播：木牌晃、草摆、云飘
+    # 落位后两组待机动画同时播：草摆、云飘（木牌不晃，见 SIGN_FRAMES）
     assert scene._player.active == tuple(IDLE_CLIPS)
 
 
@@ -386,25 +437,47 @@ def test_draw_interpolates_between_ticks(scene: MenuScene, game: Game) -> None:
 
 
 def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
-    """云、草、木牌三段各按各的倍率播，不能被同一个速度拉平。"""
+    """草和云两段各按各的倍率播，不能被同一个速度拉平。"""
     skip_intro(scene, scene.game)
     assert scene._player is not None
     for name in IDLE_CLIPS:
         assert scene._player.speed_of(name) == IDLE_SPEEDS[name]
-    # 云要明显比木牌慢（原版录像是这个关系，别被顺手改回 1.0）
-    assert IDLE_SPEEDS["clouds"] < IDLE_SPEEDS["idle"]
+    # 云要明显比草慢（原版录像是这个关系，别被顺手改回 1.0）
+    assert IDLE_SPEEDS["clouds"] < IDLE_SPEEDS["grass"]
 
 
-def test_idle_loops_sign_sway(scene: MenuScene) -> None:
+def test_sign_does_not_sway(scene: MenuScene) -> None:
+    """木牌不参与待机：原版待机时它是静的，晃只会显得卡（见 SIGN_FRAMES）。
+
+    验三件事：待机层里没有木牌、木牌确实烘进了底图（否则画面上少一块）、
+    连续跑两秒后木牌区域的像素一个都没变。
+    """
     skip_intro(scene, scene.game)
     assert scene._player is not None
-    assert scene._player.frame_of("idle") is not None
+    assert "idle" not in scene._player.clip_names
+    for _ in range(120):
+        scene.update(1 / 60)
+    assert not [name for name in scene._player.active if name.startswith("woodsign")]
+
+    # 木牌实体那块（牌子板面，避开链子和边缘的透明缝），底图里必须已经烘上了东西
+    assert scene._backdrop is not None
+    area = pygame.Rect(40, 0, 250, 130)
+    painted = 0
+    for y in range(area.top, area.bottom, 4):
+        for x in range(area.left, area.right, 4):
+            if scene._backdrop.get_at((x, y))[3] > 0:
+                painted += 1
+    assert painted > 1000
+
+    # 静止：再跑两秒，木牌区域的画面逐像素不变
+    surface = pygame.Surface(scene.game.screen.get_size())
+    scene.draw(surface)
+    first = surface.subsurface(area).copy()
     for _ in range(200):
         scene.update(1 / 60)
-    # 木牌那层一直在，不会播完自己消失
-    frame = scene._player.frame_of("idle")
-    assert frame is not None
-    assert 0 <= frame < IDLE_FRAMES[1] - IDLE_FRAMES[0] + 1
+    scene.draw(surface)
+    assert _differing_pixels(first, surface.subsurface(area), pygame.Rect(0, 0, *area.size)) == 0
+    assert SIGN_FRAMES[1] - SIGN_FRAMES[0] + 1 == 37  # 帧号留着，将来复刻要用
 
 
 # ==================================================================== 交互
@@ -513,9 +586,9 @@ def test_clouds_draw_under_the_stone_and_vases_on_top(
 
     original_draw = ImageButton.draw
 
-    def draw_spy(self, surface):
+    def draw_spy(self, surface, offset=None):
         trace.append("<slab>" if any(self is b for b in scene._buttons) else "<vase>")
-        return original_draw(self, surface)
+        return original_draw(self, surface, offset=offset)
 
     monkeypatch.setattr(scene, "_image", image_spy)
     monkeypatch.setattr(ImageButton, "draw", draw_spy)

@@ -11,7 +11,7 @@
 帧区间        层             内容
 ===========  =============  ========================================
 0 ~ 40       全部           开场：整块版面从下方升上来落位（20fps，两秒）
-41 ~ 77      woodsign1-3    木牌在铁链上轻轻晃
+41 ~ 77      woodsign1-3    木牌纵向拉伸（**本作不播**，见 :data:`SIGN_FRAMES`）
 78 ~ 102     leaf1-5 等     墓碑脚下的草叶左右摆
 103 ~ 160    flower2        花被风吹弯（首尾差 116px，见下）
 161 ~ 178    flower3        同上
@@ -23,7 +23,7 @@
 
 - 40 帧是**落位**那一帧，整版静止，合成成一张底图缓存起来，之后每帧只需
   一次 blit，省掉二十多次贴图；
-- 待机时把「木牌 / 草 / 云」三组各自**并行循环**（见 :data:`IDLE_CLIPS`）。
+- 待机时把「草 / 云」两组各自**并行循环**（见 :data:`IDLE_CLIPS`）。
   每组首尾帧位置相同——云是例外，它首尾都在屏幕外，所以接缝也看不见。
 
 三处 reanim 里没有、需要自己补：
@@ -39,6 +39,7 @@
 顺序也有讲究：原版轨道是 天空 → 云 → 树/墓碑 → 石板 → 草 → **花** → 木牌，
 花在最下面那块石板的边角上搭着，所以花必须**在石板之后**画
 （烘进底图会被石板切掉一条边，见 :meth:`MenuScene._compose_flowers`）。
+开场与待机是两套底图来源，但**顺序必须是同一套**，见 :meth:`MenuScene.draw`。
 
 素材坑：副本里 ``SelectorScreen_BG_Left/Center/Right`` 是**黑底铺满**的 JPG
 （没有 alpha，直接画会把天空盖成黑的），真正带 alpha 的版本在
@@ -71,8 +72,6 @@ MENU_REANIM = "SelectorScreen"
 
 #: 开场：版面从下方升上来，落位停在 40 帧
 INTRO_FRAMES = (0, 40)
-#: 待机：木牌轻晃，循环播放
-IDLE_FRAMES = (41, 77)
 #: 待机：草叶左右摆
 GRASS_FRAMES = (78, 102)
 #: 待机：六朵云依次飘过。**必须整串播**——每朵的起点位置是接着上一朵的，
@@ -81,22 +80,35 @@ CLOUD_FRAMES = (198, 705)
 #: 落位后的帧号——所有静态坐标都从这一帧量
 SETTLED_FRAME = INTRO_FRAMES[1]
 
-#: 待机时**并行**循环的几组动画。三组同时播、各自计时，所以草在摆的同时
-#: 云也在飘，木牌也一直晃——这才是原版主菜单的样子。
+#: reanim 里 41~77 段是木牌（woodsign1-3）在铁链上「轻轻晃」：三块牌子各按
+#: 不同相位做纵向拉伸（sy 1.0→1.088）叠几像素上下位移。**这段有意不播。**
+#:
+#: 一是原版就没在晃。拿原版录像逐像素比：待机 4 秒里木牌区域的 1D 亮度剖面
+#: 与首帧几乎完全一致（SSD < 0.2，只剩视频压缩噪声），纵向位移量测出来是 0px。
+#: 也就是说原版停在这一段之外，木牌是静的，晃是我们自己多出来的动作。
+#:
+#: 二是这段的幅度本来就撑不住播放：sy 全程只变 8.8%，12 fps 下每帧 0.2px、
+#: 每档缩放 1px，被整像素量化（``transform_image`` 与 ``blit`` 都只吃整数）
+#: 之后就成了「隔十几帧跳一格」的爬行——插值算得再连续也画不出来，比静止还刺眼。
+#:
+#: 所以木牌和花一样钉在落位姿态，跟着底图一次 blit 画掉。帧号留着：哪天要复刻
+#: 原版的晃，得先给这几层配上亚像素渲染，再把它塞回 IDLE_CLIPS。
+SIGN_FRAMES = (41, 77)
+
+#: 待机时**并行**循环的几组动画。两组同时播、各自计时，所以草在摆的同时
+#: 云也在飘——这才是原版主菜单的样子。
 IDLE_CLIPS: dict[str, tuple[int, int]] = {
-    "idle": IDLE_FRAMES,
     "grass": GRASS_FRAMES,
     "clouds": CLOUD_FRAMES,
 }
 
 #: 各组的播放倍率（乘在 reanim 声明的 20fps 之上）。
 #:
-#: 原版这三段**不是一个节奏**：对着原版录像逐帧比对，
-#: 木牌晃一圈 ≈2.5s、草叶轻抖 ≈3Hz，而云几乎是不动的（12s 里只挪几个像素，
-#: 一朵云穿过天空要二十几秒）。用同一个倍率播就全错：木头太快、
-#: 云像被快进过。所以按组分别压速度，见 ``docs/HANDOFF.md`` 的录制比对记录。
+#: 原版这两段**不是一个节奏**：对着原版录像逐帧比对，草叶轻抖 ≈3Hz，
+#: 而云几乎是不动的（12s 里只挪几个像素，一朵云穿过天空要二十几秒）。
+#: 用同一个倍率播就全错：草太快、云像被快进过。所以按组分别压速度，
+#: 见 ``docs/HANDOFF.md`` 的录制比对记录。
 IDLE_SPEEDS: dict[str, float] = {
-    "idle": 0.6,
     "grass": 0.6,
     "clouds": 0.2,
 }
@@ -181,8 +193,9 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 云飘在天上，**先于**墓碑画；草、花、木牌在墓前，**后于**石板画。
+#: 云飘在天上，**先于**墓碑画；草、花在墓前，**后于**石板画。
 #: 云要单独拎出来，是因为它们埋在待机动画里，而待机动画整体要在石板之后画。
+#: （木牌不参与待机，跟着底图走，位置和石板不重叠，不必单独排序。）
 _CLOUD_TRACKS = frozenset(
     {"Cloud1", "Cloud2", "Cloud4", "Cloud5", "Cloud6", "Cloud7"}
 )
@@ -229,6 +242,9 @@ class MenuScene(Scene):
         self._vases: list[ImageButton] = []
         self._dialog: Dialog | None = None
         self._idle_tracks: frozenset[str] = frozenset()
+        #: 石板**之后**才画的轨道（草叶 + 花）。开场要把它们从「整份 reanim 直出」
+        #: 里扣出来，等石板画完再补——否则石板会压住花瓣（见 :meth:`draw`）
+        self._front_tracks: frozenset[str] = frozenset()
         self._flowers: tuple[PoseItem, ...] = ()
         self._flower_layer: tuple[pygame.Surface, tuple[int, int]] | None = None
         self._settled: dict[str, PoseItem] = {}
@@ -242,6 +258,8 @@ class MenuScene(Scene):
             )
             # 待机会自己重画这些轨道，底图里必须留白（见 _compose_backdrop）
             self._idle_tracks = self._tracks_in(*IDLE_CLIPS.values())
+            # 石板之上还有草和花，两条绘制路径都得按同一顺序补画
+            self._front_tracks = self._tracks_in(GRASS_FRAMES) | _FLOWER_TRACKS
             self._settled = {item.track: item for item in self._anim.pose(SETTLED_FRAME)}
             # 花不动，但也得单独拎出来：它们要压在石板上面
             self._flowers = tuple(
@@ -423,7 +441,7 @@ class MenuScene(Scene):
         self._player.play("open", loop=False, on_end=self._finish_intro)
 
     def _finish_intro(self, _player: ReanimPlayer | None = None) -> None:
-        """开场结束（或玩家点了跳过）：换成静态底图 + 三组待机动画一起播。"""
+        """开场结束（或玩家点了跳过）：换成静态底图 + 两组待机动画一起播。"""
         if not self._intro_running:
             return
         self._intro_running = False
@@ -443,11 +461,14 @@ class MenuScene(Scene):
         两层里都剔掉「有人自己画」的轨道：
 
         - 石板：交给 :class:`ImageButton`（要悬停换图、还要压暗一半）；
-        - 待机动画里的轨道（木牌、草叶、云）：那几个 clip 每帧会重画它们。
-          不剔就会和底图里烘死的那一份叠在一起——木牌摆幅只有 4px，
-          边缘和字会糊出双层重影；
+        - 待机动画里的轨道（草叶、云）：那两个 clip 每帧会重画它们。
+          不剔就会和底图里烘死的那一份叠在一起——草叶摆幅只有几像素，
+          边缘会糊出双层重影；
         - 花：它们要**压在石板上面**（原版轨道顺序是 石板 → 草 → 花），
           所以得等石板画完再画，见 :meth:`draw`。
+
+        木牌（woodsign1-3）**留在这张底图里**：它不参与待机（见 :data:`SIGN_FRAMES`），
+        而且位置在墓碑左边、和石板不重叠，烘死不会压到谁。
         """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
@@ -508,30 +529,6 @@ class MenuScene(Scene):
             vase.update(self.game.input)
 
     # ---------------------------------------------------------------- 绘制
-    def _draw_intro(self, surface: pygame.Surface) -> None:
-        """开场：整份 reanim 直出，但石板与花瓶字换成我们自己的那份。
-
-        这两样不能交给 reanim：石板在 reanim 里只有**亮**图（压暗一半写在
-        :class:`ImageButton` 的 ``dim`` 上），花瓶那三张字图压根不在 reanim 里。
-        全交给 reanim 的话，开场两秒它们是「不存在」的，落位那一帧才第一次出现——
-        看着就像木牌掉稳之后按钮才变灰、花瓶才冒出字。所以开场也跳过 reanim 的
-        石板轨道，按版面上升的位移画我们自己的，从第一帧起亮度与字都一致。
-        """
-        assert self._player is not None
-        # 按渲染帧取过渡帧：12 fps 的云/草/木牌在高刷屏上才不涩
-        layers = self._player.pose(self.game.interpolation_alpha)
-        draw_pose(
-            surface,
-            (item for item in layers if item.track not in _SLAB_TRACKS),
-            (0, 0),
-            self._image,
-        )
-        shift = self._intro_shift(layers)
-        for button in self._buttons:
-            button.draw(surface, offset=shift)
-        for vase in self._vases:
-            vase.draw(surface, offset=shift)
-
     def _intro_shift(self, layers: tuple[PoseItem, ...]) -> tuple[int, int]:
         """版面离落位还差多少像素（开场用，落位后是 ``(0, 0)``）。
 
@@ -547,44 +544,69 @@ class MenuScene(Scene):
         return (0, 0)
 
     def draw(self, surface: pygame.Surface) -> None:
-        if self._player is not None and self._intro_running:
-            # 开场：整段动画自己画，石板与花瓶字跟着版面一起升（见 _draw_intro）
-            self._draw_intro(surface)
-            if self._dialog is not None:
-                self._dialog.draw(surface)
-            return
+        """整屏按**一套**顺序画；开场与待机只差「底图从哪儿来」。
 
-        if self._sky is not None:
-            surface.blit(self._sky, (0, 0))
+        顺序照抄原版轨道：天空 → 云 → 树/房子/墓碑/木牌 → **石板** → 草 → **花** → 花瓶。
+
+        - 开场：``open`` clip 逐层直出，但石板（换成可点的压暗按钮）与草/花先扣住，
+          等石板画完再补上去；石板和花瓶按版面位移平移着画；
+        - 待机：天空/云/底图三张缓存 + clip 里的草 + 烘好的花图。
+
+        两条路径**必须逐项同序**：落位那一帧是从开场切到待机的，顺序差一项，
+        画面就当场跳一下——花瓣会从石板底下「弹」到上面来。
+        """
+        player = self._player
+        intro = player is not None and self._intro_running
+        # 按渲染帧取过渡帧：12 fps 的云/草在高刷屏上才不涩
+        layers = player.pose(self.game.interpolation_alpha) if player is not None else ()
+        shift = self._intro_shift(layers) if intro else (0, 0)
+
+        # ① 天空 → 云 → 版面主体
+        if intro:
+            draw_pose(
+                surface,
+                (
+                    item
+                    for item in layers
+                    if item.track not in _SLAB_TRACKS and item.track not in self._front_tracks
+                ),
+                (0, 0),
+                self._image,
+            )
         else:
-            surface.fill(_COLOR_FALLBACK_BG)
+            if self._sky is not None:
+                surface.blit(self._sky, (0, 0))
+            else:
+                surface.fill(_COLOR_FALLBACK_BG)
+            # 云在天空之上、树和墓碑之下——原版轨道顺序就是这么排的
+            draw_pose(
+                surface,
+                (item for item in layers if item.track in _CLOUD_TRACKS),
+                (0, 0),
+                self._image,
+            )
+            if self._backdrop is not None:
+                surface.blit(self._backdrop, (0, 0))
 
-        layers = (
-            self._player.pose(self.game.interpolation_alpha)
-            if self._player is not None
-            else ()
-        )
-        # 云在天空之上、树和墓碑之下——原版轨道顺序就是这么排的
-        draw_pose(surface, (item for item in layers if item.track in _CLOUD_TRACKS), (0, 0), self._image)
-        if self._backdrop is not None:
-            surface.blit(self._backdrop, (0, 0))
-        # 石板：四块可点的按钮
+        # ② 石板：四块可点的按钮（开场跟着版面上移）
         for button in self._buttons:
-            button.draw(surface)
-        # 草叶和木牌是前景，压在石板前面
+            button.draw(surface, offset=shift)
+
+        # ③ 草 → 花：**永远**压在石板上面。花开场取自 reanim（跟着版面走），
+        #    待机用烘好的那张——但都在石板之后，顺序不随阶段变。
         draw_pose(
             surface,
-            (item for item in layers if item.track not in _CLOUD_TRACKS),
+            (item for item in layers if item.track in self._front_tracks),
             (0, 0),
             self._image,
         )
-        # 花压在石板上：花的顶端搭着最下面那块石板的边角，顺序反了会被切一刀
-        if self._flower_layer is not None:
+        if not intro and self._flower_layer is not None:
             layer, topleft = self._flower_layer
             surface.blit(layer, topleft)
-        # 花瓶最后画：它上面的字是细笔画，被石头压住一角就认不出来了
+
+        # ④ 花瓶最后画：它上面的字是细笔画，被石头压住一角就认不出来了
         for vase in self._vases:
-            vase.draw(surface)
+            vase.draw(surface, offset=shift)
 
         if self._dialog is not None:
             self._dialog.draw(surface)
