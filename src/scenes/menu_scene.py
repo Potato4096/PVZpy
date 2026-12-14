@@ -16,15 +16,15 @@
 103 ~ 160    flower2        花被风吹弯（首尾差 116px，见下）
 161 ~ 178    flower3        同上
 179 ~ 197    flower1        同上
-198 ~ 705    Cloud1-7       六朵云依次从右上方斜着飘向左下（**本作不播**，见 :data:`CLOUD_FRAMES`）
+198 ~ 705    Cloud1-7       六朵云依次从右上飘进、沉到山后（**只取一帧**，见 :data:`CLOUD_DRIFT`）
 ===========  =============  ========================================
 
 取用方式：
 
 - 40 帧是**落位**那一帧，整版静止，合成成一张底图缓存起来，之后每帧只需
   一次 blit，省掉二十多次贴图；
-- 待机时只有草叶在循环（见 :data:`IDLE_CLIPS`）。原版待机就是这么静的：
-  云、木牌、花都不动，只有墓碑脚下的草在摆。
+- 待机时草叶在循环（见 :data:`IDLE_CLIPS`），云自己按 :data:`CLOUD_DRIFT` 缓缓
+  往左漂；木牌和花是静的。
 
 三处 reanim 里没有、需要自己补：
 
@@ -49,6 +49,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -74,25 +75,38 @@ MENU_REANIM = "SelectorScreen"
 INTRO_FRAMES = (0, 40)
 #: 待机：草叶左右摆
 GRASS_FRAMES = (78, 102)
-#: reanim 里 198~705 是六朵云依次飘过（整串一组，每朵的起点接着上一朵）。
-#: **这段不播**——原版待机时画面里只有**一朵**静止的云（房子上方那朵），
-#: 是定格的，不是飘的。拿原版录像待机段逐像素比：纯云区的列亮度剖面在
-#: 0~60px 的横向搜索里最优位移恒为 0，SSD 只随视频压缩缓慢爬升，没有位移
-#: 该有的突跳。
+#: reanim 里 198~705 是六朵云依次「从右上飘进来、沉到山后」的过场：Cloud4 一段
+#: 65 帧走 688px 横、227px 竖，折合 **212px/s**（20fps 原速）——这是过场速度。
 #:
-#: 但云本身不能省：它是画面的一部分。所以取 **Cloud4 第 523 帧**的姿态
-#: 烘进底图——把这段 508 帧里每一帧的云单独渲染出来跟原版截图比，这一帧
-#: 的白色掩码与原版云块重合最多（IoU 0.60；剩下的差异主要来自原版里被
-#: 树干/房子挡掉的那半边）。
+#: 原版待机时那朵云慢得多，而且**确实在动**：拿原版录像逐帧做归一化互相关，
+#: 同一朵云在 0.4 / 1.2 / 2.2 / 4.6 / 12.4 秒时位移 -2 / -6 / -12 / -20 / -68px 横、
+#: +0 / 0 / +2 / +2 / +8px 竖，斜率始终不变：**匀速往左 5.5px/s、往下 0.6px/s**。
 #:
-#: 为什么不直接播这一段：手工关键帧每 6 帧一档，步长在 7.4~13.1px 之间跳，
-#: 压到 0.2 倍速后每渲染帧只走 0.87px，被整像素落点量化成「走六帧、停一帧」，
-#: 档位差也被拉长成 1.5 秒一次的忽快忽慢——就是肉眼看到的「抽搐」。
-#: 要让它真的飘起来只能上亚像素渲染（局部 2x 超采样），调速度治不了。
+#: 所以这段不播，取 **Cloud4 第 523 帧**的姿态自己平移（见 :data:`CLOUD_DRIFT`）：
+#: 把 508 帧逐一渲染出来跟原版截图比，这一帧的白色掩码与原版云块重合最多
+#: （IoU 0.60；剩下的差异主要来自原版里被树干/房子挡掉的那半边）。
+#:
+#: 为什么不直接播这一段：它的每帧步长 7.4~13.1px，是原版的 ~40 倍，压速压不下来；
+#: 压到勉强对得上的倍率时，那点档位差会被拉长成几秒一次的忽快忽慢，而且都是
+#: 整像素跳——这就是「抽搐」的两个来源。自走 + 亚像素才能两点都避免。
 CLOUD_FRAMES = (198, 705)
 
-#: 云烘进底图用的那一帧（见 ``CLOUD_FRAMES`` 的说明）。
+#: 云单独成层用的姿态帧（见 ``CLOUD_FRAMES``）。
 CLOUD_STILL_FRAME = 523
+
+#: 待机时云的漂移（px/秒），照原版录像实测填。
+#:
+#: 竖直那 +0.6px/s **不用**：一分钟才 36px，肉眼分不出，但挂久了云会一路沉到
+#: 山后、树后不再回来（菜单是会一直开着的）。横向按**屏宽**为周期循环：云滑出
+#: 左边那一刻，它的右半边正好从右边进来，像卷轴一样无缝。
+CLOUD_DRIFT = (-5.5, 0.0)
+
+#: 云的亚像素档数：把云按 1/P 像素预渲染成 P 个版本，绘制时按位置的小数部分挑。
+#:
+#: 5.5px/s 在 60fps 下是 0.09px/帧，直接 blit 只能取整，就成了「每 11 帧整跳
+#: 1px」的爬行——插值算得再连续，画不出来也没用。8 档等于 0.125px 一档，
+#: 大约每 1.4 帧动一下，肉眼就是连续的。
+CLOUD_PHASES = 8
 #: 落位后的帧号——所有静态坐标都从这一帧量
 SETTLED_FRAME = INTRO_FRAMES[1]
 
@@ -111,9 +125,8 @@ SETTLED_FRAME = INTRO_FRAMES[1]
 #: 原版的晃，得先给这几层配上亚像素渲染，再把它塞回 IDLE_CLIPS。
 SIGN_FRAMES = (41, 77)
 
-#: 待机时**并行**循环的动画。原版主菜单待机只有草叶在摆（云、木牌、花都静止，
-#: 见 ``CLOUD_FRAMES`` / ``SIGN_FRAMES``），所以这里只有一段。
-#: 留着 dict 结构：将来做亚像素渲染，云会作为第二段重新加进来。
+#: 待机时**并行**循环的动画。原版主菜单待机在动的只有草叶和云：草叶走 clip
+#: （:data:`GRASS_FRAMES`），云自己按 :data:`CLOUD_DRIFT` 平移、不走 clip。
 IDLE_CLIPS: dict[str, tuple[int, int]] = {
     "grass": GRASS_FRAMES,
 }
@@ -206,12 +219,43 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 云（``Cloud1/2/4/5/6/7``）。**不参与待机、也不单独画**：待机时它们是静的，
-#: 跟木牌一样烘进底图。这里留一份名单给测试与文档用：
-#: 将来要做亚像素飘云，就是把这六条从底图里剔出去再逐帧画。
+#: 云（``Cloud1/2/4/5/6/7``）。**不播 clip、单独成层**：只取一帧姿态，位置按
+#: :data:`CLOUD_DRIFT` 自己走（见 :meth:`MenuScene._compose_clouds`）。
+#: 所以底图里必须留白，否则静止那份和漂着那份会叠成两层云。
 _CLOUD_TRACKS = frozenset(
     {"Cloud1", "Cloud2", "Cloud4", "Cloud5", "Cloud6", "Cloud7"}
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _Cloud:
+    """一层能自己平移的云：P 个亚像素版本 + 基准位置。
+
+    必须单独成层——底图是合成好缓存起来的一次 blit，混进去就再也动不了。
+    """
+
+    tiles: tuple[pygame.Surface, ...]
+    x: float
+    y: float
+    width: int
+
+
+def _phase_tiles(surface: pygame.Surface) -> tuple[pygame.Surface, ...]:
+    """把一张图预渲染成 P 个「右移 k/P 像素」的版本（见 :data:`CLOUD_PHASES`）。
+
+    做法是放大 P 倍 → 在左边垫 k 个像素 → 缩回原尺寸，内容就右移了 k/P 像素。
+    比每帧 ``smoothscale`` 一整层便宜得多（启动算一次），各档模糊也一致。
+    垫进来的 k 像素会把右缘挤掉 k/P：那是云的透明边，看不出来。
+    """
+    width, height = surface.get_size()
+    p = CLOUD_PHASES
+    big = pygame.transform.smoothscale(surface, (width * p, height * p))
+    tiles = []
+    for k in range(p):
+        canvas = pygame.Surface(big.get_size(), pygame.SRCALPHA)
+        canvas.blit(big, (k, 0))
+        tiles.append(pygame.transform.smoothscale(canvas, (width, height)))
+    return tuple(tiles)
 
 #: 花。**必须画在石板之后**：原版轨道顺序是 石板 → 草 → 花 → 木牌，
 #: 花的顶端正好搭在最下面那块石板的右下角上。烘进底图的话石板会反过来
@@ -261,6 +305,9 @@ class MenuScene(Scene):
         self._flowers: tuple[PoseItem, ...] = ()
         self._flower_layer: tuple[pygame.Surface, tuple[int, int]] | None = None
         self._settled: dict[str, PoseItem] = {}
+        self._clouds: tuple[_Cloud, ...] = ()
+        #: 云层已经漂了多远（px，往左为负）。只吃 dt，见 :data:`CLOUD_DRIFT`。
+        self._cloud_scroll = 0.0
         self._info_key = "menu.minigames"
 
         if self._anim is not None:
@@ -279,6 +326,8 @@ class MenuScene(Scene):
                 item for item in self._anim.pose(SETTLED_FRAME) if item.track in _FLOWER_TRACKS
             )
             self._flower_layer = self._compose_flowers()
+            # 云不播 clip，但也不是死的：单独拎成一层自己平移（见 CLOUD_DRIFT）
+            self._clouds = self._compose_clouds()
             self._build_slabs()
 
         self._build_vases()
@@ -425,6 +474,52 @@ class MenuScene(Scene):
             layer.blit(image, (rect.left - union.left, rect.top - union.top))
         return layer, union.topleft
 
+    def _compose_clouds(self) -> tuple[_Cloud, ...]:
+        """把云从 reanim 里拎出来，烘成能自己平移的一层（见 :data:`CLOUD_DRIFT`）。
+
+        只取 :data:`CLOUD_STILL_FRAME` 那一帧的姿态：这段 clip 是「一朵云从右上
+        飞进来、沉到山后」的过场，速度 212px/s，比原版待机快约 40 倍；原版
+        那朵云是**匀速**慢慢往左 5.5px/s。所以位置不再问 reanim，自己走。
+        """
+        assert self._anim is not None
+        clouds: list[_Cloud] = []
+        for item in self._anim.pose(CLOUD_STILL_FRAME):
+            if item.track not in _CLOUD_TRACKS:
+                continue
+            image = self._image(item.image)
+            if image is None:
+                continue
+            transformed, dx, dy = transform_image(image, item.sx, item.sy, item.kx, item.alpha)
+            width, height = transformed.get_size()
+            clouds.append(
+                _Cloud(
+                    tiles=_phase_tiles(transformed),
+                    x=item.x + dx - width / 2,
+                    y=item.y + dy - height / 2,
+                    width=width,
+                )
+            )
+        return tuple(clouds)
+
+    def _draw_clouds(self, surface: pygame.Surface) -> None:
+        """按 ``_cloud_scroll`` 画云层：横向循环 + 亚像素（见 :data:`CLOUD_PHASES`）。
+
+        周期取**屏宽**：云滑到左边出画的那一刻，它的右半边正好从右边进来——
+        跟卷轴一样无缝，不会出现「一朵走完、下一朵还没到」的空场。画两遍
+        就够覆盖全屏。
+        """
+        screen_width = float(surface.get_width())
+        for cloud in self._clouds:
+            period = screen_width
+            base = (cloud.x + self._cloud_scroll) % period
+            for x in (base - period, base):
+                if x + cloud.width < 0 or x > screen_width:
+                    continue
+                left = math.floor(x)
+                # 瓦片 k 的内容已经右移了 k/P，落点取整数、零头交给瓦片
+                phase = int((x - left) * CLOUD_PHASES)
+                surface.blit(cloud.tiles[phase], (left, round(cloud.y)))
+
     def _image(self, key: str) -> pygame.Surface | None:
         """按别名取图；缺失返回 ``None``（``draw_pose`` 会跳过这一层）。"""
         name = _IMAGE_ALIASES.get(key, key)
@@ -469,7 +564,7 @@ class MenuScene(Scene):
         """把落位那一帧拆成「天空」和「其余」两层静态底图。
 
         天空单独一张只是图省事：它是一张 100×75 的小图放大 8 倍，独立 blit
-        比混在透明层里省。云、树、房子、墓碑、木牌都在第二层里，按 reanim
+        比混在透明层里省。树、房子、墓碑、木牌都在第二层里，按 reanim
         轨道顺序原样叠好，一次 blit 画完。
 
         两层里都剔掉「有人自己画」的轨道：
@@ -478,32 +573,24 @@ class MenuScene(Scene):
         - 草叶：待机 clip 每帧会重画它们。不剔就会和底图里烘死的那份叠成
           双层——摆幅只有几像素，边缘会糊出重影；
         - 花：它们要**压在石板上面**（原版轨道顺序是 石板 → 草 → 花），
-          所以得等石板画完再画，见 :meth:`draw`。
+          所以得等石板画完再画，见 :meth:`draw`；
+        - 云：待机时要自己平移（见 :data:`CLOUD_DRIFT`），烘死就动不了，
+          所以也不在这里，由 :meth:`_draw_clouds` 画在天空和这张底图之间。
 
         木牌（woodsign1-3）**留在这张底图里**：它不参与待机（见 :data:`SIGN_FRAMES`），
-        自己不画就没人画。云也在这里，但**姿态取自 :data:`CLOUD_STILL_FRAME`
-        而不是落位帧**——落位帧（40）时 reanim 里云还没出现（198 才可见），
-        直接取会一朵都没有；原版画面里那朵静止的云对应的是 523 帧的姿态。
-        云不与石板重叠，烘死不会压到谁；z 序按原轨道顺序排（云在树之前）。
+        自己不画就没人画；位置在墓碑左边、不和石板重叠，烘死不会压到谁。
         """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
         sky = pygame.Surface(size)
         sky.fill(_COLOR_FALLBACK_BG)
         near = pygame.Surface(size, pygame.SRCALPHA)
-        skip = _SLAB_TRACKS | self._idle_tracks | _FLOWER_TRACKS
-        # 落位帧的层 + 定格帧的云。两份 pose 按**原轨道顺序**合并，
-        # 云才会插在天空之后、树和房子之前（原版轨道就是这么排的）。
+        skip = _SLAB_TRACKS | self._idle_tracks | _FLOWER_TRACKS | _CLOUD_TRACKS
         items = [
             item
             for item in self._anim.pose(SETTLED_FRAME)
             if item.track not in skip
         ]
-        items.extend(
-            item
-            for item in self._anim.pose(CLOUD_STILL_FRAME)
-            if item.track in _CLOUD_TRACKS
-        )
         order = {name: index for index, name in enumerate(self._anim.track_names)}
         for item in sorted(items, key=lambda it: order[it.track]):
             image = self._image(item.image)
@@ -539,6 +626,10 @@ class MenuScene(Scene):
     def update(self, dt: float) -> None:
         if self._player is not None:
             self._player.update(dt)
+
+        # 云层自己匀速漂（不走 clip）。开场时云还在 198 帧之后、画面上没有，
+        # 先漂着也无所谓——它跟别的层不联动。
+        self._cloud_scroll += CLOUD_DRIFT[0] * dt
 
         if self._intro_running:
             return  # 开场期间只认「跳过」，见 handle_event
@@ -605,7 +696,9 @@ class MenuScene(Scene):
                 surface.blit(self._sky, (0, 0))
             else:
                 surface.fill(_COLOR_FALLBACK_BG)
-            # 云已经烘在底图里（它们待机静止，见 CLOUD_FRAMES），这里不再单画
+            # 云夹在天空和树之间：单画一层（它自己平移，见 _draw_clouds），
+            # 画在底图之前——底图里树、房子、墓碑会盖住它
+            self._draw_clouds(surface)
             if self._backdrop is not None:
                 surface.blit(self._backdrop, (0, 0))
 

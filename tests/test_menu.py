@@ -15,7 +15,9 @@ import pytest
 from src.core.reanim import ReanimError, draw_pose
 from src.game import Game
 from src.scenes.menu_scene import (
+    CLOUD_DRIFT,
     CLOUD_FRAMES,
+    CLOUD_PHASES,
     CLOUD_STILL_FRAME,
     GRASS_FRAMES,
     IDLE_CLIPS,
@@ -145,8 +147,8 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     assert [key for key in requested if "WOODSIGN" in key]
     for keyword in ("LEAF", "FLOWER"):
         assert not [key for key in requested if keyword in key], keyword
-    # 云也要烘（原版画面里房子上方有一朵静止的云），取的是定格帧 Cloud4
-    assert [key for key in requested if "CLOUD" in key]
+    # 云**不在**底图里：它要自己平移（见 CLOUD_DRIFT），烘死就动不了
+    assert not [key for key in requested if "CLOUD" in key]
 
 
 def _flower_over_slab(scene: MenuScene) -> tuple[tuple[int, int], tuple[int, ...]] | None:
@@ -446,28 +448,78 @@ def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
     assert IDLE_SPEEDS["grass"] < 1.0
 
 
-def test_clouds_do_not_play(scene: MenuScene) -> None:
-    """云不参与待机：原版待机时那朵云是静止的（见 CLOUD_FRAMES）。
+def test_clouds_drift_at_the_measured_speed(scene: MenuScene) -> None:
+    """云不播那段 clip，但**不是静的**：按原版实测速度自己平移。
 
-    与木牌同一套处理——待机层里没有云，云按 CLOUD_STILL_FRAME 的姿态烘进底图。
+    拿原版录像逐帧做归一化互相关量出来的是匀速 5.5px/s（0.4s -2px、1.2s -6px、
+    2.2s -12px、4.6s -20px，斜率不变）。reanim 那段是 212px/s 的过场，
+    播出来就是「抽搐」，所以只取一帧姿态自己走。
     """
     skip_intro(scene, scene.game)
-    assert scene._player is not None
     assert "clouds" not in IDLE_CLIPS
-    assert "clouds" not in scene._player.clip_names
-    for _ in range(120):
+    assert scene._player is not None and "clouds" not in scene._player.clip_names
+    assert scene._clouds, "云层没拎出来，画面上就没云了"
+    assert CLOUD_DRIFT[0] < 0  # 往左
+    assert len(scene._clouds[0].tiles) == CLOUD_PHASES
+
+    start = scene._cloud_scroll
+    for _ in range(60):
         scene.update(1 / 60)
-    assert not [name for name in scene._player.active if name in _CLOUD_TRACKS]
-    # 落位帧的 reanim 里没有云（Cloud1-7 要到 198 帧才可见）——正因为如此，
-    # 底图必须另外取 CLOUD_STILL_FRAME，不然画面上会少一朵。
-    assert not [
-        item.track for item in scene._anim.pose(SETTLED_FRAME) if item.track in _CLOUD_TRACKS
-    ]
-    still = [item for item in scene._anim.pose(CLOUD_STILL_FRAME) if item.track in _CLOUD_TRACKS]
-    assert len(still) == 1
-    # 那朵云确实落在底图上（取它的中心点，那里该是不透明的云）
-    assert scene._backdrop is not None
-    assert scene._backdrop.get_at((int(still[0].x), int(still[0].y))).a > 0
+    # 一秒钟正好走 IDLE 里那个速度
+    assert scene._cloud_scroll - start == pytest.approx(CLOUD_DRIFT[0], abs=0.05)
+
+
+def test_cloud_moves_in_sub_pixel_steps(scene: MenuScene) -> None:
+    """5.5px/s ≈ 0.09px/帧，必须真的画出亚像素，不能「每 11 帧整跳 1px」。
+
+    直接把云层画到一张空图上，量 alpha 加权的横向质心：12 个渲染帧里质心
+    得**每帧都在动**，而且单帧位移远小于 1px——整像素 blit 的话这里会呈现
+    0,0,0,...,1 的台阶。
+    """
+    skip_intro(scene, scene.game)
+    band = pygame.Surface((800, 420), pygame.SRCALPHA)
+
+    def centroid() -> float:
+        band.fill((0, 0, 0, 0))
+        scene._draw_clouds(band)
+        total = weighted = 0.0
+        for x in range(800):
+            col = 0
+            for y in range(260, 340, 4):
+                col += band.get_at((x, y)).a
+            total += col
+            weighted += col * x
+        return weighted / total
+
+    xs = [centroid()]
+    for _ in range(11):
+        scene._cloud_scroll += CLOUD_DRIFT[0] / 60
+        xs.append(centroid())
+    steps = [b - a for a, b in zip(xs, xs[1:])]
+    assert all(step <= 0 for step in steps), steps        # 只会往左，不会弹回去
+    assert min(steps) > -0.2, steps                       # 单帧位移远小于 1px
+    assert any(step < 0 for step in steps)
+    # 位移总量对得上：没被「整像素吸附」吃掉一部分
+    assert sum(steps) == pytest.approx(11 * CLOUD_DRIFT[0] / 60, abs=0.15)
+
+
+def test_cloud_layer_loops_without_a_gap(scene: MenuScene) -> None:
+    """漂满一个周期后接上下一次：云离场和入场是同一条边，中间不空场。"""
+    skip_intro(scene, scene.game)
+    cloud = scene._clouds[0]
+    period = 800.0
+    band = pygame.Surface((800, 420), pygame.SRCALPHA)
+
+    counts = []
+    for i in range(120):
+        scene._cloud_scroll = -period * i / 120
+        band.fill((0, 0, 0, 0))
+        scene._draw_clouds(band)
+        counts.append(pygame.mask.from_surface(band).count())
+    # 整周期里始终有一朵云（不会漂到一半空场），亮度也不忽多忽少——
+    # 那就是「左半边还在、右半边已经接上」的无缝卷轴
+    assert min(counts) > 0
+    assert min(counts) > 0.9 * max(counts)
 
 
 def test_sign_does_not_sway(scene: MenuScene) -> None:
