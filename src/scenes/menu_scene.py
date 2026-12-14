@@ -518,7 +518,8 @@ class MenuScene(Scene):
         石板轨道，按版面上升的位移画我们自己的，从第一帧起亮度与字都一致。
         """
         assert self._player is not None
-        layers = self._player.pose()
+        # 按渲染帧取过渡帧：12 fps 的云/草/木牌在高刷屏上才不涩
+        layers = self._player.pose(self.game.interpolation_alpha)
         draw_pose(
             surface,
             (item for item in layers if item.track not in _SLAB_TRACKS),
@@ -558,7 +559,11 @@ class MenuScene(Scene):
         else:
             surface.fill(_COLOR_FALLBACK_BG)
 
-        layers = self._player.pose() if self._player is not None else ()
+        layers = (
+            self._player.pose(self.game.interpolation_alpha)
+            if self._player is not None
+            else ()
+        )
         # 云在天空之上、树和墓碑之下——原版轨道顺序就是这么排的
         draw_pose(surface, (item for item in layers if item.track in _CLOUD_TRACKS), (0, 0), self._image)
         if self._backdrop is not None:

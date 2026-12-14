@@ -42,7 +42,7 @@
 - [x] 主循环拆成三步：`handle_event` / `update` / `draw`
 - [x] **tps 与 fps 解耦**：`time.tps`（默认 30）固定步长 + 累加器补帧，渲染 fps 不设上限
 - [x] 三道刹车：`max_frame_time` 单帧封顶、`max_updates_per_frame` 限步、掉队告警节流
-- [x] `interpolation_alpha` 暴露亚步长比例，供渲染在两个逻辑步之间插值
+- [x] `interpolation_alpha` 暴露亚步长比例，供渲染在两个逻辑步之间插值（reanim 已接入）
 - [x] 建立 `assets/`、`configs/`、`saves/`、`logs/`、`tests/`、`docs/` 目录
 - [x] `tests/`：`test_config`（读写往返）、`test_timing`（tps/fps 解耦）、`test_render`（后端）、`test_smoke`（无头）、`test_main`（横幅）
 - [x] `README.md`：环境准备、启动命令、目录说明
@@ -71,6 +71,7 @@ HUD 上 fps 明显高于 30 而 tps 稳定在 30；`pytest` 全绿（当前 57 �
 
 - [x] `core/scene.py`：`Scene` 基类（`on_enter` / `on_exit` / `handle_event` / `update` / `draw`）+ `SceneManager` 栈式管理（push / pop / replace）
 - [x] `core/animation.py`：`ReanimPlayer` —— 多个动作段的独立帧游标、按状态切换（idle / shooting / blink）、叠加渲染、循环/单次、播完回调
+- [x] 帧间插值：`Reanim.tween` 对位移/缩放/旋转/alpha 补间，场景按 `interpolation_alpha` 在逻辑步之间取过渡帧——12 fps 的 reanim 在 60/144Hz 上不再跳格（`ARCHITECTURE` §8.3.2）
 - [x] `core/audio.py`：`AudioManager`（BGM 播放/淡出、SFX 通道池、音量、静音、同音效去抖）
 - [x] `core/events.py`：`EventBus` + 事件常量；订阅返回 token，场景销毁时统一退订
 - [x] `core/input.py`：`InputState`（鼠标位置、按下/抬起、滚轮、按键集合）

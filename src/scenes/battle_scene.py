@@ -89,7 +89,11 @@ class BattleScene(Scene):
         surface.blit(title, title.get_rect(center=(width // 2, int(height * 0.18))))
 
         if self._player is not None:
-            self._player.draw(surface, (width // 2, horizon + 40))
+            self._player.draw(
+                surface,
+                (width // 2, horizon + 40),
+                alpha=self.game.interpolation_alpha,
+            )
 
         hint_font = self.game.ui_font(17)
         hint_text = self.game.i18n.t("battle.back_hint")

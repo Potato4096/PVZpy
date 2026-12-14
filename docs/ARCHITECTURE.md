@@ -224,7 +224,9 @@ Game.run()
 | fps 低于 tps（掉帧 / 切后台回来） | 一帧补多个逻辑步；超过上限则丢弃整步积压，只保留亚步长余量 |
 
 `Game.interpolation_alpha = accumulator / tick_dt ∈ [0, 1)` 是渲染插值用的系数：
-实体保存上一逻辑步与当前逻辑步的位置，绘制时按 alpha 插值，即可在 30 tps 下得到任意 fps 的平滑运动。
+绘制时按它在「上一逻辑步 → 当前逻辑步」之间取值，即可在 30 tps 下得到任意 fps 的平滑运动。
+`ReanimPlayer` 已经接入（§8.3.2）：场景把 `game.interpolation_alpha` 传给 `pose()` / `draw()`，
+12 fps 的 reanim 因此在高刷屏上也是连续运动的。实体层以后有位置插值需求时照同一套做。
 
 三道刹车，防止「越补越慢」的雪崩：
 
@@ -561,7 +563,7 @@ PeaShooter_Head.png           ─┘
 
 | 类型 | 关键成员 |
 | --- | --- |
-| `Reanim` | `fps` / `name` / `tracks` / `track_names` / `frame_count` / `duration`；`track(name)` / `require_track` / `actions()` / `action(name)` / `require_action` / `pose(index)` / `sample(position, loop=True, interpolate=True)`（`position` 是帧位置，可以是小数） |
+| `Reanim` | `fps` / `name` / `tracks` / `track_names` / `frame_count` / `duration`；`track(name)` / `require_track` / `actions()` / `action(name)` / `require_action` / `pose(index)` / `sample(position, loop=True, interpolate=True)`（`position` 是帧位置，可以是小数）/ `tween(i0, i1, frac)`（两帧之间的过渡帧） |
 | `ReanimTrack` | `name` / `frames` / `images` / `frame_at(i)` / `visible_ranges()`（返回 `[(start, end), ...]` 可见区间）/ `is_action` |
 | `ReanimFrame` | `x` / `y` / `sx` / `sy` / `kx` / `ky` / `alpha` / `image` / `visible` / `text` / `font` |
 | `ReanimAction` | `name` / `start` / `end` / `length` / `contains(i)` |
@@ -577,7 +579,7 @@ PeaShooter_Head.png           ─┘
 | `define(name, windows)` | 运行期注册/覆盖 clip，越界自动夹取 |
 | `play(name, *, loop=None, on_end=None, restart=False, hold=False, speed=1.0)` | 已在播且不 `restart` 时幂等；`hold` 播完停在末帧；`speed` 是**这一层**的倍率（乘在 `player.speed` 之上） |
 | `update(dt)` | 只吃 `dt`（逻辑步长），循环取模、单次到末帧触发一次 `on_end` |
-| `pose()` / `draw(target, origin)` | 合成所有层（后播的覆盖同名轨道），按 reanim 轨道顺序绘制 |
+| `pose(alpha=1.0)` / `draw(target, origin, *, alpha=1.0)` | 合成所有层（后播的覆盖同名轨道），按 reanim 轨道顺序绘制；`alpha` 是渲染帧在两个逻辑步之间的比例，见 §8.3.2 |
 | `stop(name=None)` / `active` / `playing` / `frame_of(name)` / `speed_of(name)` | 查询与停止 |
 
 **为什么用「窗口」而不是「轨道名」**：窗口是数据里本来就有的东西（区间端点），
@@ -603,13 +605,36 @@ player = ReanimPlayer(anim, {"idle": [(4, 28), (29, 53)], "shoot": [(4, 28), (54
                       get_image=assets.image)
 player.play("idle")
 player.update(dt)                      # dt 用 tick_dt，动画与逻辑同频
-player.draw(surface, (x, y))           # origin = 动画局部坐标 (0,0) 的屏幕位置
+player.draw(surface, (x, y), alpha=game.interpolation_alpha)   # 渲染帧补间（§8.3.2）
 ```
 
 `draw` 返回实际画出的图层数（缺图的跳过不计）。`transform_image(image, sx, sy, kx, alpha)`
 按 reanim 语义变换单张图，返回 `(surface, dx, dy)`，内置 512 条缓存（同一图/尺寸/角度只算一次）。
 
 **全量验证**：146 个文件 / 2694 轨道 / 404950 帧全部解析成功，`tests/test_reanim.py` 同时校验轨道数与帧数，任何字段错位都会立刻失败。
+
+### 8.3.2 帧间插值（12 fps 的补间）
+
+原版 reanim 大多 12 fps（`<fps>12</fps>`），30 tps 逻辑下相邻两帧要横跨 2.5 个 tick，
+直接按整数帧切在高刷屏上就是「一格一格跳」。这里做两层插值：
+
+1. **关键帧之间**（`Reanim.tween`）：位移 / 缩放 / 旋转 / alpha 线性插值。
+   旋转按**最短弧**算（350° → 10° 是往前 20°，不是倒回 340°）；
+   图片本身**不混合**，换图时取更近的那张——交叉淡化在快速动作上会留重影，比硬切更糊。
+2. **逻辑步之间**（`ReanimPlayer.pose(alpha)`）：每个 clip 记住上一 tick 与当前 tick
+   的帧位置，绘制时按 `Game.interpolation_alpha` 取中间值。场景负责传：
+   `player.pose(game.interpolation_alpha)` / `player.draw(..., alpha=...)`。
+
+两个例外：
+
+- **循环接缝不插值**：末帧与首帧常是「云从左边出去、又从右边进来」这种真跳变，
+  硬插会在 1/30 秒里把云拖过整屏。跨接缝的那一 tick 直接给新位置。
+- **出现 / 消失不做淡入淡出**：下一帧不可见就整帧保持，本帧不可见就整帧不画
+  （过了 0.5 才按下一帧补上，免得晚半帧冒头）。
+
+代价是画面最多**滞后一个 tick**（33ms）——固定步长下换取平滑的常规做法，逻辑本身仍只看整数 tick。
+效果：主菜单的云从「每 0.4 秒跳 27px」变成 60Hz 下约 1px/帧 的连续滑动。
+`alpha=1.0`（默认）等于关掉插值，无头测试与回放依然确定。
 
 ### 8.4 多语言文本（`src/core/i18n.py`）
 

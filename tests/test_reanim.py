@@ -168,3 +168,64 @@ def test_all_reanim_files_parse() -> None:
 
     assert total_tracks == 2694
     assert total_frames == 404_950
+
+
+# ==================================================================== 插帧
+TWEEN = """
+<fps>12</fps>
+<track>
+<name>body</name>
+<t><x>0</x><y>0</y><kx>350</kx><sx>1</sx><sy>1</sy><i>IMG_A</i></t>
+<t><x>10</x><y>4</y><kx>10</kx><sx>2</sx><sy>2</sy><a>0.5</a></t>
+<t><x>20</x><y>4</y><a>0.5</a></t>
+<t><x>30</x><y>4</y><a>0.5</a><i>IMG_B</i></t>
+<t><x>40</x><y>4</y><f>-1</f><i>_</i></t>
+<t><x>50</x><y>4</y><i>IMG_A</i></t>
+</track>
+"""
+
+
+@pytest.fixture(scope="module")
+def tweened() -> Reanim:
+    return parse_reanim(TWEEN, name="tweened")
+
+
+def test_tween_interpolates_transform_and_rotation(tweened: Reanim) -> None:
+    """同图的两帧之间：位移/缩放/alpha 线性插值，旋转走最短弧。"""
+    (item,) = tweened.tween(0, 1, 0.5)
+    assert item.image == "IMG_A"  # 图片不混合
+    assert item.x == pytest.approx(5.0)
+    assert item.y == pytest.approx(2.0)
+    assert item.sx == pytest.approx(1.5)
+    assert item.sy == pytest.approx(1.5)
+    assert item.alpha == pytest.approx(0.75)
+    # 350° → 10° 是往前 20°，中点 360°；别绕成倒回 340°
+    assert (item.kx - 350.0) % 360.0 == pytest.approx(10.0)
+
+
+def test_tween_switches_image_at_halfway(tweened: Reanim) -> None:
+    """换图不交叉淡化：0.5 之前用前一帧的图，之后用后一帧的，位置照样插值。"""
+    assert tweened.tween(2, 3, 0.4)[0].image == "IMG_A"
+    assert tweened.tween(2, 3, 0.6)[0].image == "IMG_B"
+    assert tweened.tween(2, 3, 0.6)[0].x == pytest.approx(26.0)
+
+
+def test_tween_holds_when_next_frame_is_hidden(tweened: Reanim) -> None:
+    """下一帧不可见就是硬切：整帧保持本帧，不做淡出。"""
+    (item,) = tweened.tween(3, 4, 0.5)
+    assert item.image == "IMG_B"
+    assert item.x == pytest.approx(30.0)
+    assert item.alpha == pytest.approx(0.5)
+
+
+def test_tween_shows_appearing_layer_after_halfway(tweened: Reanim) -> None:
+    """本帧还没出现的图层，过半帧后按下一帧补上，不会整帧空白。"""
+    assert tweened.tween(4, 5, 0.4) == ()
+    (item,) = tweened.tween(4, 5, 0.6)
+    assert item.image == "IMG_A"
+    assert item.x == pytest.approx(50.0)
+
+
+def test_tween_at_zero_fraction_is_exact_keyframe(tweened: Reanim) -> None:
+    assert tweened.tween(1, 2, 0.0) == tweened.pose(1)
+    assert tweened.tween(1, 1, 0.5) == tweened.pose(1)

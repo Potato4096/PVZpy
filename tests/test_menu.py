@@ -368,6 +368,23 @@ def test_intro_shows_the_vase_labels(scene: MenuScene, game: Game) -> None:
         assert _differing_pixels(with_vases, without, vase.rect) > 20
 
 
+def test_draw_interpolates_between_ticks(scene: MenuScene, game: Game) -> None:
+    """渲染帧在逻辑步之间也要动：alpha 0 → 0.5 → 1，开场版面连续上升。"""
+    _advance_intro(scene, 6)
+    size = game.screen.get_size()
+    area = pygame.Rect(380, 300, 400, 300)
+
+    shots = []
+    for alpha in (0.0, 0.5, 0.999):
+        game._accumulator = game.tick_dt * alpha  # noqa: SLF001
+        surface = pygame.Surface(size)
+        scene.draw(surface)
+        shots.append(surface)
+
+    assert _differing_pixels(shots[0], shots[1], area) > 200
+    assert _differing_pixels(shots[1], shots[2], area) > 200
+
+
 def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
     """云、草、木牌三段各按各的倍率播，不能被同一个速度拉平。"""
     skip_intro(scene, scene.game)

@@ -232,7 +232,7 @@ class Reanim:
     def pose(self, index: int) -> tuple[PoseItem, ...]:
         """取第 index 帧要绘制的图层，按**从底到顶**排序。
 
-        不做插值——PvZ 原版动画就是 12 fps 逐帧切换，插值反而会让旋转看起来错乱。
+        严格取关键帧、不做补间；要两帧之间的过渡帧用 :meth:`tween`。
         """
         items: list[PoseItem] = []
         for track in self.tracks:
@@ -262,8 +262,7 @@ class Reanim:
     ) -> tuple[PoseItem, ...]:
         """按「帧位置」取图，``position`` 可以是小数，例如 12.5。
 
-        ``interpolate=True`` 时在相邻两帧之间插值平移/缩放/alpha；
-        旋转角一律取前一帧——两帧之间跨 ±180° 直接插值会绕远路，得不偿失。
+        ``interpolate=True`` 时在相邻两帧之间取过渡帧（见 :meth:`tween`）。
         """
         count = self.frame_count
         if count == 0:
@@ -276,31 +275,59 @@ class Reanim:
 
         i0 = int(pos)
         frac = pos - i0
-        i1 = i0 + 1
-        if i1 >= count:
-            i1 = 0 if loop else count - 1
+        i1 = (i0 + 1) % count if loop else min(i0 + 1, count - 1)
 
-        if not interpolate or frac < 1e-6 or i0 == i1:
+        if not interpolate:
             return self.pose(i0)
+        return self.tween(i0, i1, frac)
+
+    def tween(self, i0: int, i1: int, frac: float) -> tuple[PoseItem, ...]:
+        """取 ``i0`` 与 ``i1`` 之间的过渡帧，``0 ≤ frac ≤ 1``。
+
+        PvZ 的 reanim 多为 12 fps，直接按帧切在 60/144Hz 屏上很涩。这里对
+        **位移 / 缩放 / 旋转 / alpha** 做线性插值，图片本身**不混合**：
+        两帧换图时取更近的那张（0.5 之前用 i0，之后用 i1）。交叉淡化虽然
+        也能「补帧」，但快速动作会留重影，反而比原来的硬切更糊。
+
+        两帧旋转角的差值按**最短弧**算：350° → 10° 是往前 20°，不是倒回 340°。
+        某条轨道在下一帧不可见时保持本帧——出现与消失都是硬切，不做淡入淡出。
+        """
+        if frac <= 1e-6:
+            return self.pose(i0)
+        frac = min(max(frac, 0.0), 1.0)
 
         items: list[PoseItem] = []
         for track in self.tracks:
             f0 = track.frame_at(i0)
             f1 = track.frame_at(i1)
+
             if f0 is None or not f0.visible or f0.image is None:
+                # 前半帧还没出现：过了 0.5 就按下一帧补上，否则会晚半帧才冒头
+                if (
+                    f1 is not None
+                    and i1 != i0
+                    and f1.visible
+                    and f1.image is not None
+                    and frac >= 0.5
+                ):
+                    items.append(_item(track.name, f1))
                 continue
-            # 换了图就不插值，避免缩放后的残影
-            if f1 is None or not f1.visible or f1.image != f0.image:
-                f1 = f0
+
+            if f1 is None or i1 == i0 or not f1.visible or f1.image is None:
+                items.append(_item(track.name, f0))
+                continue
+
+            # 换图不混画面：取更近的那张，位置照样插值，所以运动是连续的
+            image = f0.image if frac < 0.5 or f1.image == f0.image else f1.image
             items.append(
                 PoseItem(
                     track=track.name,
-                    image=f0.image,
+                    image=image,
                     x=_lerp(f0.x, f1.x, frac),
                     y=_lerp(f0.y, f1.y, frac),
                     sx=_lerp(f0.sx, f1.sx, frac),
                     sy=_lerp(f0.sy, f1.sy, frac),
-                    kx=f0.kx,
+                    kx=f0.kx + _angle_delta(f0.kx, f1.kx) * frac,
                     alpha=_lerp(f0.alpha, f1.alpha, frac),
                 )
             )
@@ -318,6 +345,25 @@ class Reanim:
 
 def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
+
+
+def _angle_delta(a: float, b: float) -> float:
+    """``a`` 到 ``b`` 的最短旋转差，落在 (-180, 180]。"""
+    return (b - a + 180.0) % 360.0 - 180.0
+
+
+def _item(track: str, frame: ReanimFrame) -> PoseItem:
+    """把一帧原样转成绘制项（不插值）。"""
+    return PoseItem(
+        track=track,
+        image=frame.image or "",
+        x=frame.x,
+        y=frame.y,
+        sx=frame.sx,
+        sy=frame.sy,
+        kx=frame.kx,
+        alpha=frame.alpha,
+    )
 
 
 def _number(text: str | None) -> float | None:

@@ -99,6 +99,10 @@ class _Layer:
     hold: bool = False
     on_end: OnEnd | None = None
     position: float = 0.0
+    #: 上一个逻辑步的位置。绘制时在 ``previous`` 与 ``position`` 之间按渲染帧插值
+    previous: float = 0.0
+    #: 这一 tick 是否刚好跨过循环接缝（跨接缝不插值，见 _render_position）
+    wrapped: bool = False
     finished: bool = False
     speed: float = 1.0
 
@@ -232,13 +236,19 @@ class ReanimPlayer:
         for layer in list(self._layers):
             if layer.finished or layer.length <= 0:
                 continue
+            layer.previous = layer.position
             layer.position += step * layer.speed
             if layer.loop:
+                layer.wrapped = layer.position >= layer.length
                 layer.position %= layer.length
-            elif layer.position >= layer.length:
-                layer.position = layer.length - 1
-                layer.finished = True
-                finished.append(layer)
+            else:
+                layer.wrapped = False
+                if layer.position >= layer.length:
+                    layer.position = layer.length - 1
+                    # 停在末帧：上一帧也指向末帧，否则 hold 期间会来回插值
+                    layer.previous = layer.position
+                    layer.finished = True
+                    finished.append(layer)
 
         for layer in finished:
             if layer not in self._layers:
@@ -251,20 +261,36 @@ class ReanimPlayer:
                 layer.on_end(self)
 
     # ---------------------------------------------------------------- 绘制
-    def pose(self) -> tuple[PoseItem, ...]:
-        """合成当前所有层的图层，按 reanim 的轨道顺序（底 → 顶）返回。"""
+    def pose(self, alpha: float = 1.0) -> tuple[PoseItem, ...]:
+        """合成当前所有层的图层，按 reanim 的轨道顺序（底 → 顶）返回。
+
+        ``alpha`` 是渲染帧落在**两个逻辑步之间**的比例（``Game.interpolation_alpha``）：
+        ``1.0``（默认）取最新逻辑状态，``0.0`` 取上一逻辑步。中间值在两层之间
+        对位移/缩放/旋转/alpha 做线性插值，于是 12 fps 的 reanim 在 60/144Hz
+        屏上也是连续运动的，而不是每 1/30 秒跳一格。
+
+        注意这会让画面比逻辑**最多滞后一个 tick**（33ms）：这是固定步长下
+        换取平滑的常规代价，逻辑本身仍然只看整数 tick，不受影响。
+        """
         if not self._layers:
             return ()
 
+        alpha = min(max(alpha, 0.0), 1.0)
         merged: dict[str, PoseItem] = {}
         for layer in self._layers:
-            local = layer.frame
+            position, smooth = self._render_position(layer, alpha)
             for window in layer.windows:
-                index = window.start + min(local, window.length - 1)
-                items = self._pose_cache.get(index)
-                if items is None:
-                    items = self._anim.pose(index)
-                    self._pose_cache[index] = items
+                local = min(position, float(window.length - 1))
+                base = int(local)
+                index = window.start + base
+                frac = local - base
+                if smooth and frac > 1e-6 and index < window.end:
+                    items = self._anim.tween(index, index + 1, frac)
+                else:
+                    items = self._pose_cache.get(index)
+                    if items is None:
+                        items = self._anim.pose(index)
+                        self._pose_cache[index] = items
                 for item in items:
                     # 后播的层覆盖同名轨道（射击的头盖住 idle 的头）
                     merged[item.track] = item
@@ -272,11 +298,34 @@ class ReanimPlayer:
         order = self._anim.track_names
         return tuple(merged[name] for name in order if name in merged)
 
-    def draw(self, target: pygame.Surface, origin: tuple[float, float]) -> int:
+    @staticmethod
+    def _render_position(layer: _Layer, alpha: float) -> tuple[float, bool]:
+        """把「上一 tick → 当前 tick」按 ``alpha`` 折算成帧位置；返回 (位置, 可否插值)。
+
+        跨过循环接缝的那一 tick 不插值：末帧和首帧之间常常是「云从左边出去、
+        又从右边进来」这种真跳变，硬插会在 1/30 秒里把云从屏幕一头拖到另一头。
+        接缝本来就硬切一次，保持硬切比拖影好。
+        """
+        length = layer.length
+        if length <= 0:
+            return 0.0, False
+        if not layer.loop:
+            return layer.previous + (layer.position - layer.previous) * alpha, True
+        if layer.wrapped:
+            return layer.position, False
+        return layer.previous + (layer.position - layer.previous) * alpha, True
+
+    def draw(
+        self,
+        target: pygame.Surface,
+        origin: tuple[float, float],
+        *,
+        alpha: float = 1.0,
+    ) -> int:
         """把当前帧画到 ``target``，``origin`` 是动画局部坐标原点。返回画出的图层数。"""
         if self._get_image is None:
             raise RuntimeError("ReanimPlayer.draw() needs get_image=... at construction")
-        return draw_pose(target, self.pose(), origin, self._get_image)
+        return draw_pose(target, self.pose(alpha), origin, self._get_image)
 
     # ---------------------------------------------------------------- 状态
     @property

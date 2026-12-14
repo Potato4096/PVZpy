@@ -208,3 +208,84 @@ def test_repr_is_readable(player_factory) -> None:
     player.play("idle")
     text = repr(player)
     assert "ReanimPlayer" in text and "idle" in text
+
+
+# ================================================================== 帧间插值
+_INTERP = """
+<fps>10</fps>
+<track>
+<name>body</name>
+<t><x>0</x><i>IMG</i></t>
+<t><x>10</x><i>_</i></t>
+<t><x>20</x><i>_</i></t>
+<t><x>30</x><i>_</i></t>
+</track>
+"""
+
+
+def _interp_player():
+    from src.core.reanim import parse_reanim
+
+    anim = parse_reanim(_INTERP, name="interp")
+    return ReanimPlayer(anim, {"idle": [(0, 3)]})
+
+
+def test_pose_alpha_interpolates_between_ticks() -> None:
+    """alpha=0 是上一逻辑步、1 是最新；中间值取两帧之间的过渡帧。"""
+    player = _interp_player()
+    player.play("idle")
+    player.update(0.1)  # fps=10 → 正好走 1 帧
+
+    assert player.pose(0.0)[0].x == pytest.approx(0.0)
+    assert player.pose(0.5)[0].x == pytest.approx(5.0)
+    assert player.pose(1.0)[0].x == pytest.approx(10.0)
+    assert player.pose()[0].x == pytest.approx(10.0)  # 默认取最新
+
+
+def test_pose_alpha_does_not_swim_across_loop_seam() -> None:
+    """回绕那一 tick 不跨接缝插值——末帧和首帧可能是「出屏 / 入屏」的真跳变。"""
+    player = _interp_player()
+    player.play("idle")
+    for _ in range(3):
+        player.update(0.1)  # 走到末帧 3
+    assert player.frame_of("idle") == 3
+    assert player.pose(0.5)[0].x == pytest.approx(25.0)
+
+    player.update(0.1)  # 回绕到 0
+    assert player.frame_of("idle") == 0
+    # 这一 tick 直接给新位置，不做 30 → 0 的横拖
+    assert player.pose(0.0)[0].x == pytest.approx(0.0)
+    assert player.pose(0.5)[0].x == pytest.approx(0.0)
+    assert player.pose(1.0)[0].x == pytest.approx(0.0)
+
+    player.update(0.1)  # 下一 tick 恢复插值
+    assert player.pose(0.5)[0].x == pytest.approx(5.0)
+
+
+def test_pose_alpha_clamps_to_valid_range() -> None:
+    player = _interp_player()
+    player.play("idle")
+    player.update(0.1)
+    assert player.pose(-1.0) == player.pose(0.0)
+    assert player.pose(9.0) == player.pose(1.0)
+
+
+def test_draw_accepts_render_alpha() -> None:
+    player = _interp_player()
+    from src.core.assets import AssetManager
+
+    player._get_image = lambda _name: pygame.Surface((4, 4), pygame.SRCALPHA)  # noqa: SLF001
+    player.play("idle")
+    player.update(0.1)
+    assert player.draw(pygame.Surface((40, 40)), (10, 10), alpha=0.5) == 1
+
+
+def test_hold_layer_does_not_wobble_after_finishing() -> None:
+    """播完停住的层，每个 tick 的 alpha 都不该再让它在末两帧之间来回插。"""
+    player = _interp_player()
+    player.play("idle", loop=False, hold=True)
+    for _ in range(5):
+        player.update(0.1)
+
+    assert player.pose(0.0) == player.pose(0.5) == player.pose(1.0)
+    assert player.pose(1.0)[0].x == pytest.approx(30.0)
