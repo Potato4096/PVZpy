@@ -16,6 +16,7 @@ from src.core.reanim import ReanimError, draw_pose
 from src.game import Game
 from src.scenes.menu_scene import (
     CLOUD_FRAMES,
+    CLOUD_STILL_FRAME,
     GRASS_FRAMES,
     IDLE_CLIPS,
     IDLE_SPEEDS,
@@ -109,9 +110,10 @@ def test_settled_pose_hides_slab_tracks_from_backdrop(scene: MenuScene, game: Ga
 def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     """待机会重画的层不能烘进底图，否则静态那份和动的那份叠成两层。
 
-    待机只剩两组动画（草摆、云飘），底图必须给它们让位。
+    待机只剩一组动画（草摆），底图必须给它让位。
     花也**不在底图里**：它要压在石板上面，得等石板画完再画（见 draw）。
-    **木牌反而必须在底图里**：它不参与待机（见 SIGN_FRAMES），自己不画就没人画。
+    **木牌和云反而必须在底图里**：它们不参与待机（见 SIGN_FRAMES / CLOUD_FRAMES），
+    自己不画就没人画。
     """
     assert scene._idle_tracks == {
         "leaf1",
@@ -121,15 +123,10 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
         "leaf4",
         "leaf5",
         "leaf_SelectorScreen_Leaves",
-        "Cloud1",
-        "Cloud2",
-        "Cloud4",
-        "Cloud5",
-        "Cloud6",
-        "Cloud7",
     }
-    # 木牌不参与待机之后，底图不再给它让位
+    # 木牌与云都不参与待机，底图不再给它们让位
     assert not [name for name in scene._idle_tracks if name.startswith("woodsign")]
+    assert not [name for name in scene._idle_tracks if name in _CLOUD_TRACKS]
 
     requested: list[str] = []
     original = scene._image
@@ -144,10 +141,12 @@ def test_backdrop_skips_tracks_the_idle_clip_redraws(scene: MenuScene) -> None:
     finally:
         scene._image = original  # type: ignore[method-assign]
     assert requested  # 底图确实在取图，不是空跑
-    # 木牌要烘进去（否则待机时画面上根本没有木牌）；其余待机层与花仍要跳过
+    # 木牌要烘进去（否则待机时画面上根本没有木牌）；草与花仍要跳过
     assert [key for key in requested if "WOODSIGN" in key]
-    for keyword in ("LEAF", "CLOUD", "FLOWER"):
+    for keyword in ("LEAF", "FLOWER"):
         assert not [key for key in requested if keyword in key], keyword
+    # 云也要烘（原版画面里房子上方有一朵静止的云），取的是定格帧 Cloud4
+    assert [key for key in requested if "CLOUD" in key]
 
 
 def _flower_over_slab(scene: MenuScene) -> tuple[tuple[int, int], tuple[int, ...]] | None:
@@ -312,7 +311,7 @@ def test_intro_plays_then_holds(scene: MenuScene, game: Game) -> None:
     assert scene.intro_running is False
     assert scene._backdrop is not None
     assert scene._player is not None
-    # 落位后两组待机动画同时播：草摆、云飘（木牌不晃，见 SIGN_FRAMES）
+    # 落位后只播草叶（木牌不晃、云不飘，见 SIGN_FRAMES / CLOUD_FRAMES）
     assert scene._player.active == tuple(IDLE_CLIPS)
 
 
@@ -437,13 +436,38 @@ def test_draw_interpolates_between_ticks(scene: MenuScene, game: Game) -> None:
 
 
 def test_idle_clips_keep_their_own_speeds(scene: MenuScene) -> None:
-    """草和云两段各按各的倍率播，不能被同一个速度拉平。"""
+    """待机只有草一段，按自己的倍率播，不被全局速度拉平。"""
     skip_intro(scene, scene.game)
     assert scene._player is not None
+    assert set(IDLE_CLIPS) == {"grass"}
     for name in IDLE_CLIPS:
         assert scene._player.speed_of(name) == IDLE_SPEEDS[name]
-    # 云要明显比草慢（原版录像是这个关系，别被顺手改回 1.0）
-    assert IDLE_SPEEDS["clouds"] < IDLE_SPEEDS["grass"]
+    # 20fps 原速播草是 5Hz，像电击；原版录像约 3Hz，所以必须压下来
+    assert IDLE_SPEEDS["grass"] < 1.0
+
+
+def test_clouds_do_not_play(scene: MenuScene) -> None:
+    """云不参与待机：原版待机时那朵云是静止的（见 CLOUD_FRAMES）。
+
+    与木牌同一套处理——待机层里没有云，云按 CLOUD_STILL_FRAME 的姿态烘进底图。
+    """
+    skip_intro(scene, scene.game)
+    assert scene._player is not None
+    assert "clouds" not in IDLE_CLIPS
+    assert "clouds" not in scene._player.clip_names
+    for _ in range(120):
+        scene.update(1 / 60)
+    assert not [name for name in scene._player.active if name in _CLOUD_TRACKS]
+    # 落位帧的 reanim 里没有云（Cloud1-7 要到 198 帧才可见）——正因为如此，
+    # 底图必须另外取 CLOUD_STILL_FRAME，不然画面上会少一朵。
+    assert not [
+        item.track for item in scene._anim.pose(SETTLED_FRAME) if item.track in _CLOUD_TRACKS
+    ]
+    still = [item for item in scene._anim.pose(CLOUD_STILL_FRAME) if item.track in _CLOUD_TRACKS]
+    assert len(still) == 1
+    # 那朵云确实落在底图上（取它的中心点，那里该是不透明的云）
+    assert scene._backdrop is not None
+    assert scene._backdrop.get_at((int(still[0].x), int(still[0].y))).a > 0
 
 
 def test_sign_does_not_sway(scene: MenuScene) -> None:
@@ -566,14 +590,14 @@ def test_draw_both_phases(scene: MenuScene, game: Game) -> None:
     assert surface.get_at((5, 5)) != (0, 0, 0)
 
 
-def test_clouds_draw_under_the_stone_and_vases_on_top(
+def test_backdrop_layers_draw_before_the_slabs_and_vases_last(
     scene: MenuScene, game: Game, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """层的先后：云（天上）→ 石板 → 草/木牌（墓前）→ 花瓶。
+    """层的先后：底图（天空/云/树/木牌）→ 石板 → 草 → 花 → 花瓶。
 
-    这里只盯得住「云比草木牌先取图」——石板和花瓶是显式循环，顺序在
-    ``draw`` 里写死了；但云和草同属待机动画，很容易被一起甩到最后，
-    那样云就压到墓碑上了。
+    云现在烘在底图里（待机静止，见 CLOUD_FRAMES），draw 时**不该**再逐帧取它的图——
+    否则同一朵云会被画两遍，边缘变浓、还白跑一次缩放。草仍要等石板画完再画，
+    花瓶最后画，字才不会被石头压住一角。
     """
     skip_intro(scene, game)
     trace: list[str] = []
@@ -592,16 +616,28 @@ def test_clouds_draw_under_the_stone_and_vases_on_top(
 
     monkeypatch.setattr(scene, "_image", image_spy)
     monkeypatch.setattr(ImageButton, "draw", draw_spy)
-    scene.draw(pygame.Surface(game.screen.get_size()))
+    surface = pygame.Surface(game.screen.get_size())
+    scene.draw(surface)
 
     def first_index(prefix: str) -> int:
         return next(i for i, entry in enumerate(trace) if entry.startswith(prefix))
 
-    cloud = first_index("IMAGE_REANIM_SELECTORSCREEN_CLOUD")
-    assert cloud < trace.index("<slab>")
+    # 云不再逐帧取图：它在底图里
+    assert not [entry for entry in trace if "CLOUD" in entry]
     assert trace.index("<slab>") < first_index("IMAGE_REANIM_SELECTORSCREEN_LEAF")
-    # 花瓶最后画，字才不会被石头压住一角
     assert max(i for i, entry in enumerate(trace) if entry == "<vase>") > trace.index("<slab>")
+
+    # 底图画到了屏幕上（拿左侧树/云那块比对，避开右侧石板与底部草）
+    assert scene._backdrop is not None
+    area = pygame.Rect(0, 150, 200, 120)
+    checked = 0
+    for y in range(area.top, area.bottom, 7):
+        for x in range(area.left, area.right, 7):
+            pixel = scene._backdrop.get_at((x, y))
+            if pixel.a == 255:
+                assert surface.get_at((x, y))[:3] == pixel[:3]
+                checked += 1
+    assert checked > 50
 
 
 def test_missing_reanim_does_not_crash(game: Game, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -16,15 +16,15 @@
 103 ~ 160    flower2        花被风吹弯（首尾差 116px，见下）
 161 ~ 178    flower3        同上
 179 ~ 197    flower1        同上
-198 ~ 705    Cloud1-7       六朵云依次从右上方斜着飘向左下
+198 ~ 705    Cloud1-7       六朵云依次从右上方斜着飘向左下（**本作不播**，见 :data:`CLOUD_FRAMES`）
 ===========  =============  ========================================
 
 取用方式：
 
 - 40 帧是**落位**那一帧，整版静止，合成成一张底图缓存起来，之后每帧只需
   一次 blit，省掉二十多次贴图；
-- 待机时把「草 / 云」两组各自**并行循环**（见 :data:`IDLE_CLIPS`）。
-  每组首尾帧位置相同——云是例外，它首尾都在屏幕外，所以接缝也看不见。
+- 待机时只有草叶在循环（见 :data:`IDLE_CLIPS`）。原版待机就是这么静的：
+  云、木牌、花都不动，只有墓碑脚下的草在摆。
 
 三处 reanim 里没有、需要自己补：
 
@@ -74,9 +74,25 @@ MENU_REANIM = "SelectorScreen"
 INTRO_FRAMES = (0, 40)
 #: 待机：草叶左右摆
 GRASS_FRAMES = (78, 102)
-#: 待机：六朵云依次飘过。**必须整串播**——每朵的起点位置是接着上一朵的，
-#: 单独循环会让云在半空里瞬移回起点
+#: reanim 里 198~705 是六朵云依次飘过（整串一组，每朵的起点接着上一朵）。
+#: **这段不播**——原版待机时画面里只有**一朵**静止的云（房子上方那朵），
+#: 是定格的，不是飘的。拿原版录像待机段逐像素比：纯云区的列亮度剖面在
+#: 0~60px 的横向搜索里最优位移恒为 0，SSD 只随视频压缩缓慢爬升，没有位移
+#: 该有的突跳。
+#:
+#: 但云本身不能省：它是画面的一部分。所以取 **Cloud4 第 523 帧**的姿态
+#: 烘进底图——把这段 508 帧里每一帧的云单独渲染出来跟原版截图比，这一帧
+#: 的白色掩码与原版云块重合最多（IoU 0.60；剩下的差异主要来自原版里被
+#: 树干/房子挡掉的那半边）。
+#:
+#: 为什么不直接播这一段：手工关键帧每 6 帧一档，步长在 7.4~13.1px 之间跳，
+#: 压到 0.2 倍速后每渲染帧只走 0.87px，被整像素落点量化成「走六帧、停一帧」，
+#: 档位差也被拉长成 1.5 秒一次的忽快忽慢——就是肉眼看到的「抽搐」。
+#: 要让它真的飘起来只能上亚像素渲染（局部 2x 超采样），调速度治不了。
 CLOUD_FRAMES = (198, 705)
+
+#: 云烘进底图用的那一帧（见 ``CLOUD_FRAMES`` 的说明）。
+CLOUD_STILL_FRAME = 523
 #: 落位后的帧号——所有静态坐标都从这一帧量
 SETTLED_FRAME = INTRO_FRAMES[1]
 
@@ -95,22 +111,19 @@ SETTLED_FRAME = INTRO_FRAMES[1]
 #: 原版的晃，得先给这几层配上亚像素渲染，再把它塞回 IDLE_CLIPS。
 SIGN_FRAMES = (41, 77)
 
-#: 待机时**并行**循环的几组动画。两组同时播、各自计时，所以草在摆的同时
-#: 云也在飘——这才是原版主菜单的样子。
+#: 待机时**并行**循环的动画。原版主菜单待机只有草叶在摆（云、木牌、花都静止，
+#: 见 ``CLOUD_FRAMES`` / ``SIGN_FRAMES``），所以这里只有一段。
+#: 留着 dict 结构：将来做亚像素渲染，云会作为第二段重新加进来。
 IDLE_CLIPS: dict[str, tuple[int, int]] = {
     "grass": GRASS_FRAMES,
-    "clouds": CLOUD_FRAMES,
 }
 
 #: 各组的播放倍率（乘在 reanim 声明的 20fps 之上）。
 #:
-#: 原版这两段**不是一个节奏**：对着原版录像逐帧比对，草叶轻抖 ≈3Hz，
-#: 而云几乎是不动的（12s 里只挪几个像素，一朵云穿过天空要二十几秒）。
-#: 用同一个倍率播就全错：草太快、云像被快进过。所以按组分别压速度，
-#: 见 ``docs/HANDOFF.md`` 的录制比对记录。
+#: 对着原版录像逐帧比对，草叶轻抖 ≈3Hz；20fps 原速播是 5Hz，像电击，
+#: 所以压到 0.6。云本来也有一档 0.2，但云整段不播了（见 ``CLOUD_FRAMES``）。
 IDLE_SPEEDS: dict[str, float] = {
     "grass": 0.6,
-    "clouds": 0.2,
 }
 
 #: 花不参与待机：三段花的首尾位移 100px 上下（还被旋转了几十度），
@@ -193,9 +206,9 @@ _VASES: tuple[tuple[str, str, tuple[int, int], str], ...] = (
     ("quit_button", "quit_light", (720, 515), "quit"),
 )
 
-#: 云飘在天上，**先于**墓碑画；草、花在墓前，**后于**石板画。
-#: 云要单独拎出来，是因为它们埋在待机动画里，而待机动画整体要在石板之后画。
-#: （木牌不参与待机，跟着底图走，位置和石板不重叠，不必单独排序。）
+#: 云（``Cloud1/2/4/5/6/7``）。**不参与待机、也不单独画**：待机时它们是静的，
+#: 跟木牌一样烘进底图。这里留一份名单给测试与文档用：
+#: 将来要做亚像素飘云，就是把这六条从底图里剔出去再逐帧画。
 _CLOUD_TRACKS = frozenset(
     {"Cloud1", "Cloud2", "Cloud4", "Cloud5", "Cloud6", "Cloud7"}
 )
@@ -441,7 +454,7 @@ class MenuScene(Scene):
         self._player.play("open", loop=False, on_end=self._finish_intro)
 
     def _finish_intro(self, _player: ReanimPlayer | None = None) -> None:
-        """开场结束（或玩家点了跳过）：换成静态底图 + 两组待机动画一起播。"""
+        """开场结束（或玩家点了跳过）：换成静态底图 + 待机草叶一起播。"""
         if not self._intro_running:
             return
         self._intro_running = False
@@ -453,22 +466,25 @@ class MenuScene(Scene):
         self._sky, self._backdrop = self._compose_backdrop()
 
     def _compose_backdrop(self) -> tuple[pygame.Surface, pygame.Surface]:
-        """把落位那一帧拆成前后两层底图。
+        """把落位那一帧拆成「天空」和「其余」两层静态底图。
 
-        云夹在中间（原版的轨道顺序就是 天空 → 云 → 树/房子/墓碑），
-        所以天空要单独一张，否则云要么被天空盖住、要么压在树上。
+        天空单独一张只是图省事：它是一张 100×75 的小图放大 8 倍，独立 blit
+        比混在透明层里省。云、树、房子、墓碑、木牌都在第二层里，按 reanim
+        轨道顺序原样叠好，一次 blit 画完。
 
         两层里都剔掉「有人自己画」的轨道：
 
         - 石板：交给 :class:`ImageButton`（要悬停换图、还要压暗一半）；
-        - 待机动画里的轨道（草叶、云）：那两个 clip 每帧会重画它们。
-          不剔就会和底图里烘死的那一份叠在一起——草叶摆幅只有几像素，
-          边缘会糊出双层重影；
+        - 草叶：待机 clip 每帧会重画它们。不剔就会和底图里烘死的那份叠成
+          双层——摆幅只有几像素，边缘会糊出重影；
         - 花：它们要**压在石板上面**（原版轨道顺序是 石板 → 草 → 花），
           所以得等石板画完再画，见 :meth:`draw`。
 
         木牌（woodsign1-3）**留在这张底图里**：它不参与待机（见 :data:`SIGN_FRAMES`），
-        而且位置在墓碑左边、和石板不重叠，烘死不会压到谁。
+        自己不画就没人画。云也在这里，但**姿态取自 :data:`CLOUD_STILL_FRAME`
+        而不是落位帧**——落位帧（40）时 reanim 里云还没出现（198 才可见），
+        直接取会一朵都没有；原版画面里那朵静止的云对应的是 523 帧的姿态。
+        云不与石板重叠，烘死不会压到谁；z 序按原轨道顺序排（云在树之前）。
         """
         assert self._anim is not None
         size = self.game.screen.get_size() if self.game.screen else (800, 600)
@@ -476,9 +492,20 @@ class MenuScene(Scene):
         sky.fill(_COLOR_FALLBACK_BG)
         near = pygame.Surface(size, pygame.SRCALPHA)
         skip = _SLAB_TRACKS | self._idle_tracks | _FLOWER_TRACKS
-        for item in self._anim.pose(SETTLED_FRAME):
-            if item.track in skip:
-                continue
+        # 落位帧的层 + 定格帧的云。两份 pose 按**原轨道顺序**合并，
+        # 云才会插在天空之后、树和房子之前（原版轨道就是这么排的）。
+        items = [
+            item
+            for item in self._anim.pose(SETTLED_FRAME)
+            if item.track not in skip
+        ]
+        items.extend(
+            item
+            for item in self._anim.pose(CLOUD_STILL_FRAME)
+            if item.track in _CLOUD_TRACKS
+        )
+        order = {name: index for index, name in enumerate(self._anim.track_names)}
+        for item in sorted(items, key=lambda it: order[it.track]):
             image = self._image(item.image)
             if image is None:
                 continue
@@ -550,7 +577,7 @@ class MenuScene(Scene):
 
         - 开场：``open`` clip 逐层直出，但石板（换成可点的压暗按钮）与草/花先扣住，
           等石板画完再补上去；石板和花瓶按版面位移平移着画；
-        - 待机：天空/云/底图三张缓存 + clip 里的草 + 烘好的花图。
+        - 待机：天空与近景（含云）两张静态图 + clip 里的草 + 烘好的花图。
 
         两条路径**必须逐项同序**：落位那一帧是从开场切到待机的，顺序差一项，
         画面就当场跳一下——花瓣会从石板底下「弹」到上面来。
@@ -578,13 +605,7 @@ class MenuScene(Scene):
                 surface.blit(self._sky, (0, 0))
             else:
                 surface.fill(_COLOR_FALLBACK_BG)
-            # 云在天空之上、树和墓碑之下——原版轨道顺序就是这么排的
-            draw_pose(
-                surface,
-                (item for item in layers if item.track in _CLOUD_TRACKS),
-                (0, 0),
-                self._image,
-            )
+            # 云已经烘在底图里（它们待机静止，见 CLOUD_FRAMES），这里不再单画
             if self._backdrop is not None:
                 surface.blit(self._backdrop, (0, 0))
 
